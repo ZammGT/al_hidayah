@@ -1,0 +1,112 @@
+@import "tailwindcss";
+
+:root {
+  --emerald-deep: #065F46;
+  --emerald-main: #047857;
+  --emerald-soft: #ECFDF5;
+  --gold-accent: #B45309;
+  --gold-light: #FEF3C7;
+  --ivory-bg: #FAF8F4;
+  --surface: #FFFFFF;
+  --border-subtle: #E2E8F0;
+  --slate-dark: #1E293B;
+  --slate-muted: #64748B;
+  --status-success: #15803D;
+  --status-warning: #B45309;
+  --status-info: #0369A1;
+  --status-danger: #BE123C;
+}
+
+@theme inline {
+  --color-emerald-deep: var(--emerald-deep);
+  --color-emerald-main: var(--emerald-main);
+  --color-emerald-soft: var(--emerald-soft);
+  --color-gold-accent: var(--gold-accent);
+  --color-gold-light: var(--gold-light);
+  --color-ivory: var(--ivory-bg);
+  --color-surface: var(--surface);
+  --color-border-subtle: var(--border-subtle);
+  --color-slate-dark: var(--slate-dark);
+  --color-slate-muted: var(--slate-muted);
+  --color-status-success: var(--status-success);
+  --color-status-warning: var(--status-warning);
+  --color-status-info: var(--status-info);
+  --color-status-danger: var(--status-danger);
+  --font-sans: var(--font-plus-jakarta), "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-playfair), "Playfair Display", Georgia, serif;
+  --font-mono: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, monospace;
+}
+
+html,
+body {
+  background-color: var(--ivory-bg);
+  color: var(--slate-dark);
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+}
+
+/* Ornamen geometris Islami tipis sebagai aksen latar belakang */
+.bg-islamic-pattern {
+  background-color: var(--ivory-bg);
+  background-image:
+    radial-gradient(circle at 12% 18%, rgba(6, 95, 70, 0.05) 0%, transparent 45%),
+    radial-gradient(circle at 88% 82%, rgba(180, 83, 9, 0.045) 0%, transparent 45%),
+    url("data:image/svg+xml,%3Csvg width='72' height='72' viewBox='0 0 72 72' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23065F46' stroke-opacity='0.055' stroke-width='0.9'%3E%3Cpath d='M36 4L44 28L68 36L44 44L36 68L28 44L4 36L28 28Z'/%3E%3Crect x='20' y='20' width='32' height='32' transform='rotate(45 36 36)'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: auto, auto, 72px 72px;
+}
+
+/* Custom scrollbar halus */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Aturan cetak (@media print) untuk Rapor A4, Sertifikat, Leger Landscape, Kuitansi */
+@media print {
+  @page {
+    margin: 10mm;
+  }
+
+  html,
+  body {
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    background: #FFFFFF !important;
+  }
+
+  .avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .page-break {
+    break-before: page;
+    page-break-before: always;
+  }
+}
+
+.print-only {
+  display: none;
+}
