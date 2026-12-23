@@ -8,11 +8,12 @@ import { waliService } from '@/lib/services';
 
 interface CekCodeFormProps {
   requireBirthdate: boolean;
+  showDemoHint?: boolean;
 }
 
 const VALID_ALPHA = /[^ABCDEFGHJKLMNPQRSTUVWXYZ]/g;
 
-export function CekCodeForm({ requireBirthdate }: CekCodeFormProps) {
+export function CekCodeForm({ requireBirthdate, showDemoHint }: CekCodeFormProps) {
   const router = useRouter();
   const [letters, setLetters] = React.useState<string[]>(['', '', '', '']);
   const [birthDate, setBirthDate] = React.useState('');
@@ -143,6 +144,12 @@ export function CekCodeForm({ requireBirthdate }: CekCodeFormProps) {
           <span>Masuk ke Dashboard</span>
           <ArrowRight className="h-4 w-4" />
         </Button>
+
+        {showDemoHint && (
+          <p className="mt-4 text-center text-sm text-slate-muted">
+            Demo: <span className="font-mono font-semibold">KMRZ</span>
+          </p>
+        )}
       </form>
     </Card>
   );

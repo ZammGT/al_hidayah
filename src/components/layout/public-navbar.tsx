@@ -22,7 +22,7 @@ export function PublicNavbar({ variant }: PublicNavbarProps) {
           </Link>
         )}
 
-        {variant !== 'login' ? (
+        {variant !== 'landing' && variant !== 'login' ? (
           <Link
             href="/login"
             className="inline-flex h-10 items-center justify-center rounded-xl border border-emerald-deep/20 bg-white/90 px-5 text-sm font-semibold text-emerald-deep shadow-sm transition-all hover:border-emerald-deep hover:bg-emerald-deep hover:text-white"
