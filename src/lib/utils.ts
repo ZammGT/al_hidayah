@@ -8,6 +8,10 @@ export function isMockMode(): boolean {
   return process.env.NEXT_PUBLIC_USE_MOCK_DATA !== 'false';
 }
 
+export function isPpdbEnabled(): boolean {
+  return process.env.NEXT_PUBLIC_ENABLE_PPDB === 'true';
+}
+
 export function formatRupiah(amount: number): string {
   return new Intl.NumberFormat('id-ID', {
     style: 'currency',

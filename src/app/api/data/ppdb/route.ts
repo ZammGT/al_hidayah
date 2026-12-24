@@ -6,9 +6,15 @@ import {
   mockUpdatePpdb,
 } from '@/lib/mock-store';
 import { friendlyErrorMessage, requireApiAdmin } from '@/lib/route-auth';
+import { isPpdbEnabled } from '@/lib/utils';
+
+function disabledResponse() {
+  return NextResponse.json({ error: 'Fitur PPDB sedang dinonaktifkan.' }, { status: 404 });
+}
 
 export async function GET(req: NextRequest) {
   try {
+    if (!isPpdbEnabled()) return disabledResponse();
     const auth = requireApiAdmin(req);
     if (auth instanceof NextResponse) return auth;
     return NextResponse.json({ applications: mockListPpdb() });
@@ -19,6 +25,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    if (!isPpdbEnabled()) return disabledResponse();
     const auth = requireApiAdmin(req);
     if (auth instanceof NextResponse) return auth;
     const body = await req.json();
@@ -31,6 +38,7 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
+    if (!isPpdbEnabled()) return disabledResponse();
     const auth = requireApiAdmin(req);
     if (auth instanceof NextResponse) return auth;
     const { id, ...rest } = await req.json();
@@ -43,6 +51,7 @@ export async function PATCH(req: NextRequest) {
 
 export async function PUT(req: NextRequest) {
   try {
+    if (!isPpdbEnabled()) return disabledResponse();
     const auth = requireApiAdmin(req);
     if (auth instanceof NextResponse) return auth;
     const { id, groupId } = await req.json();

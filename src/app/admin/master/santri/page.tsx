@@ -172,6 +172,10 @@ export default function AdminSantriPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editing && !form.group_id) {
+      setError('Belum ada kelompok Ummi di database. Buat kelompok terlebih dahulu di Master Akademik.');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -557,14 +561,22 @@ export default function AdminSantriPage() {
               <FieldLabel required>Kelompok Ummi</FieldLabel>
               <Select
                 value={form.group_id}
+                required={!editing}
+                disabled={!groups.length}
                 onChange={(e) => setForm((p) => ({ ...p, group_id: e.target.value }))}
               >
+                {!groups.length && <option value="">Belum ada kelompok Ummi</option>}
                 {groups.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.name} ({UMMI_LEVEL_LABEL[g.level]})
                   </option>
                 ))}
               </Select>
+              {!groups.length && (
+                <a href="/admin/master/akademik" className="mt-1 inline-block text-xs font-semibold text-emerald-deep hover:underline">
+                  Buat kelompok Ummi terlebih dahulu
+                </a>
+              )}
             </div>
             <div>
               <FieldLabel>Nominal Infaq Bulanan (Rp)</FieldLabel>

@@ -43,7 +43,7 @@ export default function AdminDashboardPage() {
     <div className="space-y-6">
       <PageHeader
         title="Dashboard Ringkasan"
-        description={`Semester ${stats.activePeriod.semester === 'ganjil' ? 'Ganjil' : 'Genap'} ${stats.activePeriod.name} • Data fiktif (mockup)`}
+        description={`Semester ${stats.activePeriod.semester === 'ganjil' ? 'Ganjil' : 'Genap'} ${stats.activePeriod.name}`}
         actions={
           <Link
             href="/admin/master/santri"
@@ -60,7 +60,7 @@ export default function AdminDashboardPage() {
         <StatCard
           label="Santri Aktif"
           value={stats.totalActiveStudents}
-          sublabel="Tersebar di 11 tingkatan Ummi"
+          sublabel="Data santri aktif"
           icon={<GraduationCap className="h-5 w-5" />}
           tone="emerald"
         />
@@ -79,7 +79,7 @@ export default function AdminDashboardPage() {
           tone="emerald"
         />
         <StatCard
-          label="Infaq Desember Lunas"
+          label={`Infaq ${new Date().toLocaleDateString('id-ID', { month: 'long' })} Lunas`}
           value={`${stats.infaqPaidPercentage}%`}
           sublabel={`${stats.infaqPaidCount}/${stats.infaqTotalCount} • ${formatRupiah(stats.infaqPaidAmount)}`}
           icon={<Wallet className="h-5 w-5" />}
@@ -108,7 +108,9 @@ export default function AdminDashboardPage() {
         <Card className="p-5">
           <div className="mb-4">
             <h2 className="text-base font-bold text-slate-dark">Tren Kehadiran Bulanan</h2>
-            <p className="text-xs text-slate-muted">Persentase hadir semester Ganjil 2026/2027</p>
+            <p className="text-xs text-slate-muted">
+              Persentase hadir enam bulan terakhir, {stats.activePeriod.name}
+            </p>
           </div>
           <AttendanceTrendChart data={stats.monthlyAttendance} />
         </Card>

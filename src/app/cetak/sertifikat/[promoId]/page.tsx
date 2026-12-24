@@ -4,6 +4,9 @@ import { UMMI_LEVEL_LABEL } from '@/lib/constants';
 import { mockGetPromotionById, mockGetSettings } from '@/lib/mock-store';
 import { getAuthSession, getWaliSession } from '@/lib/session';
 import { formatDateLongID } from '@/lib/utils';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { isMockMode } from '@/lib/utils';
+import type { LevelPromotion } from '@/types/database';
 
 export default async function CetakSertifikatPage({
   params,
@@ -15,7 +18,44 @@ export default async function CetakSertifikatPage({
   const wali = await getWaliSession();
   if (!auth && !wali) redirect('/login');
 
-  const promo = mockGetPromotionById(promoId);
+  let promo: (LevelPromotion & { guardian_name: string | null }) | null = null;
+  if (isMockMode()) {
+    promo = mockGetPromotionById(promoId);
+  } else {
+    const supabase = createSupabaseAdminClient();
+    const { data: row, error } = await supabase
+      .from('level_promotions')
+      .select('*')
+      .eq('id', promoId)
+      .maybeSingle();
+    if (error) throw error;
+    if (row) {
+      const { data: student, error: studentError } = await supabase
+        .from('students')
+        .select('full_name, nis, guardian_name, group_id')
+        .eq('id', row.student_id)
+        .maybeSingle();
+      if (studentError) throw studentError;
+      const [{ data: group, error: groupError }, { data: examiner, error: examinerError }] = await Promise.all([
+        student?.group_id
+          ? supabase.from('groups').select('name').eq('id', student.group_id).maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+        row.examiner_id
+          ? supabase.from('profiles').select('full_name').eq('id', row.examiner_id).maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+      ]);
+      if (groupError) throw groupError;
+      if (examinerError) throw examinerError;
+      promo = {
+        ...row,
+        student_name: student?.full_name ?? null,
+        student_nis: student?.nis ?? null,
+        guardian_name: student?.guardian_name ?? null,
+        group_name: group?.name ?? null,
+        examiner_name: examiner?.full_name ?? null,
+      };
+    }
+  }
   if (!promo) {
     return <div className="p-8 text-center text-sm">Sertifikat tidak ditemukan.</div>;
   }

@@ -2,6 +2,8 @@ import { PrintToolbar } from '@/components/print/print-toolbar';
 import { mockGetInfaqById, mockGetSettings } from '@/lib/mock-store';
 import { requirePageUser } from '@/lib/route-auth';
 import { formatDateLongID, formatMonthYear, formatRupiah } from '@/lib/utils';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { isMockMode } from '@/lib/utils';
 
 export default async function CetakKuitansiPage({
   params,
@@ -10,7 +12,37 @@ export default async function CetakKuitansiPage({
 }) {
   await requirePageUser({ allowRole: ['admin'] });
   const { paymentId } = await params;
-  const payment = mockGetInfaqById(paymentId);
+  let payment;
+  if (isMockMode()) {
+    payment = mockGetInfaqById(paymentId);
+  } else {
+    const supabase = createSupabaseAdminClient();
+    const { data: row, error } = await supabase
+      .from('infaq_payments')
+      .select('*')
+      .eq('id', paymentId)
+      .maybeSingle();
+    if (error) throw error;
+    if (row) {
+      const { data: student, error: studentError } = await supabase
+        .from('students')
+        .select('full_name, nis, guardian_name, group_id')
+        .eq('id', row.student_id)
+        .maybeSingle();
+      if (studentError) throw studentError;
+      const { data: group, error: groupError } = student?.group_id
+        ? await supabase.from('groups').select('name').eq('id', student.group_id).maybeSingle()
+        : { data: null, error: null };
+      if (groupError) throw groupError;
+      payment = {
+        ...row,
+        student_name: student?.full_name ?? '-',
+        student_nis: student?.nis ?? '-',
+        guardian_name: student?.guardian_name ?? '-',
+        group_name: group?.name ?? '-',
+      };
+    }
+  }
   const settings = mockGetSettings();
 
   if (!payment) {

@@ -136,6 +136,13 @@ export default function AdminKenaikanJilidPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-subtle">
+                {visible.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-10 text-center text-sm text-slate-muted">
+                      Belum ada pengajuan kenaikan jilid untuk data santri yang tersimpan.
+                    </td>
+                  </tr>
+                )}
                 {visible.map((pr) => (
                   <tr key={pr.id} className="hover:bg-ivory/40">
                     <td className="px-4 py-3.5">

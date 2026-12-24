@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { randomBytes } from 'crypto';
 import {
   mockCreateTeacher,
   mockDeleteTeacher,
@@ -7,11 +8,81 @@ import {
   mockUpdateTeacher,
 } from '@/lib/mock-store';
 import { friendlyErrorMessage, requireApiAdmin } from '@/lib/route-auth';
+import { createSupabaseAdminClient, toSyntheticEmail } from '@/lib/supabase/admin';
+import { isMockMode } from '@/lib/utils';
+import { normalizeUsername } from '@/lib/utils';
+import { USERNAME_REGEX } from '@/lib/constants';
+
+function makeTemporaryPassword(): string {
+  return `tpq-${randomBytes(8).toString('hex')}`;
+}
+
+async function assignGroups(
+  supabase: ReturnType<typeof createSupabaseAdminClient>,
+  profileId: string,
+  groupIds: string[]
+) {
+  const uniqueGroupIds = [...new Set(groupIds)];
+  const { data: assignedGroups, error: assignedError } = await supabase
+    .from('groups')
+    .select('id')
+    .eq('teacher_id', profileId);
+  if (assignedError) throw assignedError;
+
+  if (uniqueGroupIds.length) {
+    const { data: validGroups, error: validateError } = await supabase
+      .from('groups')
+      .select('id')
+      .in('id', uniqueGroupIds);
+    if (validateError) throw validateError;
+    if ((validGroups ?? []).length !== uniqueGroupIds.length) {
+      throw new Error('Satu atau lebih kelompok yang dipilih tidak ditemukan. Muat ulang halaman lalu coba lagi.');
+    }
+  }
+
+  const retainedIds = new Set(uniqueGroupIds);
+  const removedIds = (assignedGroups ?? [])
+    .map((group) => group.id)
+    .filter((groupId) => !retainedIds.has(groupId));
+  if (removedIds.length) {
+    const { error: clearError } = await supabase
+      .from('groups')
+      .update({ teacher_id: null })
+      .in('id', removedIds);
+    if (clearError) throw clearError;
+  }
+
+  if (uniqueGroupIds.length) {
+    const { error: assignError } = await supabase
+      .from('groups')
+      .update({ teacher_id: profileId })
+      .in('id', uniqueGroupIds);
+    if (assignError) throw assignError;
+  }
+}
 
 export async function GET(req: NextRequest) {
   try {
     const auth = requireApiAdmin(req);
     if (auth instanceof NextResponse) return auth;
+    if (!isMockMode()) {
+      const supabase = createSupabaseAdminClient();
+      const [{ data: profiles, error: profilesError }, { data: groups, error: groupsError }] = await Promise.all([
+        supabase.from('profiles').select('*').eq('role', 'guru').order('full_name'),
+        supabase.from('groups').select('id, name, teacher_id'),
+      ]);
+      if (profilesError) throw profilesError;
+      if (groupsError) throw groupsError;
+      const teachers = (profiles ?? []).map((profile) => {
+        const assignedGroups = (groups ?? []).filter((group) => group.teacher_id === profile.id);
+        return {
+          ...profile,
+          group_ids: assignedGroups.map((group) => group.id),
+          group_names: assignedGroups.map((group) => group.name),
+        };
+      });
+      return NextResponse.json({ teachers });
+    }
     return NextResponse.json({ teachers: mockListTeachers() });
   } catch (err) {
     return NextResponse.json({ error: friendlyErrorMessage(err) }, { status: 500 });
@@ -23,6 +94,55 @@ export async function POST(req: NextRequest) {
     const auth = requireApiAdmin(req);
     if (auth instanceof NextResponse) return auth;
     const body = await req.json();
+    if (!isMockMode()) {
+      const username = normalizeUsername(String(body.username ?? ''));
+      const fullName = String(body.full_name ?? '').trim();
+      if (!USERNAME_REGEX.test(username)) {
+        return NextResponse.json({
+          error: 'Username harus 3–32 karakter huruf kecil, angka, titik, underscore, atau strip.',
+        }, { status: 400 });
+      }
+      if (!fullName) return NextResponse.json({ error: 'Nama lengkap wajib diisi.' }, { status: 400 });
+
+      const supabase = createSupabaseAdminClient();
+      const temporaryPassword = String(body.temp_password ?? '').trim() || makeTemporaryPassword();
+      const { data: createdUser, error: createUserError } = await supabase.auth.admin.createUser({
+        email: toSyntheticEmail(username),
+        password: temporaryPassword,
+        email_confirm: true,
+      });
+      if (createUserError) throw createUserError;
+      if (!createdUser.user) throw new Error('Supabase tidak mengembalikan akun guru yang dibuat.');
+
+      const { data: profile, error: profileError } = await supabase
+        .from('profiles')
+        .insert({
+          id: createdUser.user.id,
+          username,
+          full_name: fullName,
+          role: 'guru',
+          phone_wa: body.phone_wa || null,
+          is_examiner: Boolean(body.is_examiner),
+          is_active: true,
+          must_change_password: true,
+        })
+        .select('*')
+        .single();
+      if (profileError) {
+        await supabase.auth.admin.deleteUser(createdUser.user.id);
+        if (profileError.code === '23505') throw new Error('Username sudah digunakan.');
+        throw profileError;
+      }
+
+      try {
+        await assignGroups(supabase, profile.id, Array.isArray(body.group_ids) ? body.group_ids : []);
+      } catch (error) {
+        await supabase.from('profiles').delete().eq('id', profile.id);
+        await supabase.auth.admin.deleteUser(profile.id);
+        throw error;
+      }
+      return NextResponse.json({ profile, tempPassword: temporaryPassword }, { status: 201 });
+    }
     const result = mockCreateTeacher(auth, body);
     return NextResponse.json(result, { status: 201 });
   } catch (err) {
@@ -36,6 +156,42 @@ export async function PATCH(req: NextRequest) {
     if (auth instanceof NextResponse) return auth;
     const { id, ...rest } = await req.json();
     if (!id) return NextResponse.json({ error: 'ID guru wajib disertakan.' }, { status: 400 });
+    if (!isMockMode()) {
+      const supabase = createSupabaseAdminClient();
+      const { data: currentProfile, error: profileLookupError } = await supabase
+        .from('profiles')
+        .select('id, role')
+        .eq('id', id)
+        .maybeSingle();
+      if (profileLookupError) throw profileLookupError;
+      if (!currentProfile) return NextResponse.json({ error: 'Data pengajar tidak ditemukan.' }, { status: 404 });
+      if (currentProfile.role === 'admin' && rest.is_active === false) {
+        return NextResponse.json({ error: 'Akun Admin tidak dapat dinonaktifkan.' }, { status: 400 });
+      }
+
+      const updates: Record<string, unknown> = {};
+      for (const key of ['full_name', 'phone_wa', 'is_examiner', 'is_active', 'signature_path']) {
+        if (key in rest) updates[key] = rest[key];
+      }
+      if (typeof updates.full_name === 'string') updates.full_name = updates.full_name.trim();
+      let profile = currentProfile;
+      if (Object.keys(updates).length) {
+        const { data, error } = await supabase
+          .from('profiles')
+          .update(updates)
+          .eq('id', id)
+          .select('*')
+          .single();
+        if (error) throw error;
+        profile = data;
+      } else {
+        const { data, error } = await supabase.from('profiles').select('*').eq('id', id).single();
+        if (error) throw error;
+        profile = data;
+      }
+      if (Array.isArray(rest.group_ids)) await assignGroups(supabase, id, rest.group_ids);
+      return NextResponse.json({ profile });
+    }
     const profile = mockUpdateTeacher(auth, id, rest);
     return NextResponse.json({ profile });
   } catch (err) {
@@ -49,6 +205,30 @@ export async function PUT(req: NextRequest) {
     if (auth instanceof NextResponse) return auth;
     const { id } = await req.json();
     if (!id) return NextResponse.json({ error: 'ID guru wajib disertakan.' }, { status: 400 });
+    if (!isMockMode()) {
+      const supabase = createSupabaseAdminClient();
+      const temporaryPassword = makeTemporaryPassword();
+      const { data: profile, error: profileError } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', id)
+        .maybeSingle();
+      if (profileError) throw profileError;
+      if (!profile) return NextResponse.json({ error: 'Data pengajar tidak ditemukan.' }, { status: 404 });
+      if (profile.role === 'admin') {
+        return NextResponse.json({ error: 'Password akun Admin tidak dapat direset melalui dashboard.' }, { status: 400 });
+      }
+      const { error: authError } = await supabase.auth.admin.updateUserById(id, {
+        password: temporaryPassword,
+      });
+      if (authError) throw authError;
+      const { error: updateError } = await supabase
+        .from('profiles')
+        .update({ must_change_password: true })
+        .eq('id', id);
+      if (updateError) throw updateError;
+      return NextResponse.json({ tempPassword: temporaryPassword });
+    }
     const result = mockResetTeacherPassword(auth, id);
     return NextResponse.json(result);
   } catch (err) {
@@ -62,6 +242,32 @@ export async function DELETE(req: NextRequest) {
     if (auth instanceof NextResponse) return auth;
     const id = req.nextUrl.searchParams.get('id');
     if (!id) return NextResponse.json({ error: 'ID guru wajib disertakan.' }, { status: 400 });
+    if (!isMockMode()) {
+      if (auth.id === id) {
+        return NextResponse.json({ error: 'Tidak dapat menghapus akun yang sedang digunakan.' }, { status: 400 });
+      }
+      const supabase = createSupabaseAdminClient();
+      const { data: profile, error: profileError } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', id)
+        .maybeSingle();
+      if (profileError) throw profileError;
+      if (!profile) return NextResponse.json({ error: 'Data pengajar tidak ditemukan.' }, { status: 404 });
+      if (profile.role === 'admin') {
+        return NextResponse.json({ error: 'Akun Admin tidak dapat dihapus melalui dashboard.' }, { status: 400 });
+      }
+      const { error: unassignError } = await supabase
+        .from('groups')
+        .update({ teacher_id: null })
+        .eq('teacher_id', id);
+      if (unassignError) throw unassignError;
+      const { error: deleteProfileError } = await supabase.from('profiles').delete().eq('id', id);
+      if (deleteProfileError) throw deleteProfileError;
+      const { error: deleteUserError } = await supabase.auth.admin.deleteUser(id);
+      if (deleteUserError) throw deleteUserError;
+      return NextResponse.json({ ok: true });
+    }
     mockDeleteTeacher(auth, id);
     return NextResponse.json({ ok: true });
   } catch (err) {

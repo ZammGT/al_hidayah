@@ -214,6 +214,13 @@ export default function AdminGuruPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-subtle">
+                {teachers.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-muted">
+                      Belum ada akun guru. Tambahkan guru untuk membuat akun Supabase dan profil pengajar.
+                    </td>
+                  </tr>
+                )}
                 {teachers.map((row) => (
                   <tr key={row.id} className="hover:bg-ivory/40">
                     <td className="px-4 py-3.5">

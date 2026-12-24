@@ -197,6 +197,13 @@ export default function AdminDistribusiPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-subtle">
+                {reports.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-10 text-center text-sm text-slate-muted">
+                      Belum ada santri aktif atau kelompok pada database untuk didistribusikan.
+                    </td>
+                  </tr>
+                )}
                 {reports.map((r) => {
                   const waHref = buildWaLink(
                     r.guardian_wa,

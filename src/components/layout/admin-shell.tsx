@@ -22,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { authService } from '@/lib/services';
-import { cn } from '@/lib/utils';
+import { cn, isPpdbEnabled } from '@/lib/utils';
 import type { SessionUser } from '@/types/database';
 
 interface NavItem {
@@ -131,7 +131,12 @@ export function AdminShell({
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-        {NAV_GROUPS.map((group, gIdx) => (
+        {NAV_GROUPS.map((group, gIdx) => {
+          const items = isPpdbEnabled()
+            ? group.items
+            : group.items.filter((item) => item.href !== '/admin/ppdb');
+          if (!items.length) return null;
+          return (
           <div key={gIdx}>
             {group.title && (!collapsed || isMobile) && (
               <p className="mb-2 px-2.5 text-[10px] font-bold tracking-wider text-slate-muted uppercase">
@@ -139,7 +144,7 @@ export function AdminShell({
               </p>
             )}
             <div className="space-y-1">
-              {group.items.map((item) => {
+              {items.map((item) => {
                 const Icon = item.icon;
                 const active = isActive(item);
                 return (
@@ -163,7 +168,8 @@ export function AdminShell({
               })}
             </div>
           </div>
-        ))}
+          );
+        })}
       </nav>
 
       <div className="border-t border-border-subtle p-3">

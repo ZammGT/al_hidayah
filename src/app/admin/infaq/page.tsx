@@ -210,6 +210,13 @@ export default function AdminInfaqPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-subtle">
+                {filtered.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-10 text-center text-sm text-slate-muted">
+                      Belum ada data pembayaran untuk santri aktif pada periode ini.
+                    </td>
+                  </tr>
+                )}
                 {filtered.map((p) => (
                   <tr key={p.id} className="hover:bg-ivory/40">
                     <td className="px-4 py-3.5">
