@@ -3,6 +3,7 @@ import { getWaliSessionFromRequest } from '@/lib/session';
 import { mockGetWaliPortalData } from '@/lib/mock-store';
 import { isMockMode } from '@/lib/utils';
 import { friendlyErrorMessage } from '@/lib/route-auth';
+import { getSupabaseWaliPortalData } from '@/lib/wali-portal';
 
 export async function GET(req: NextRequest) {
   try {
@@ -17,10 +18,11 @@ export async function GET(req: NextRequest) {
       }
       return NextResponse.json({ data });
     }
-    return NextResponse.json(
-      { error: 'Koneksi Supabase live belum diaktifkan pada environment ini.' },
-      { status: 503 }
-    );
+    const data = await getSupabaseWaliPortalData(wali.studentId);
+    if (!data) {
+      return NextResponse.json({ error: 'Data santri tidak ditemukan atau kode nonaktif.' }, { status: 404 });
+    }
+    return NextResponse.json({ data });
   } catch (err) {
     return NextResponse.json({ error: friendlyErrorMessage(err) }, { status: 500 });
   }

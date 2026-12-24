@@ -3,6 +3,7 @@ import { WaliPortalClient } from '@/components/wali/wali-portal-client';
 import { getWaliSession } from '@/lib/session';
 import { mockGetWaliPortalData } from '@/lib/mock-store';
 import { isMockMode } from '@/lib/utils';
+import { getSupabaseWaliPortalData } from '@/lib/wali-portal';
 
 export default async function PantauPage() {
   const wali = await getWaliSession();
@@ -14,5 +15,7 @@ export default async function PantauPage() {
     return <WaliPortalClient data={data} />;
   }
 
-  redirect('/cek');
+  const data = await getSupabaseWaliPortalData(wali.studentId);
+  if (!data) redirect('/cek');
+  return <WaliPortalClient data={data} />;
 }
