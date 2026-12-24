@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { Calendar, CheckCircle2, Layers, Plus, BookOpen } from 'lucide-react';
+import { Calendar, CheckCircle2, Layers, Plus, BookOpen, Trash2 } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
 import {
   Alert,
@@ -63,6 +63,12 @@ export default function AdminAkademikPage() {
   });
 
   const [perModal, setPerModal] = React.useState(false);
+  const [deleteTarget, setDeleteTarget] = React.useState<{
+    entity: 'group' | 'subject' | 'period';
+    id: string;
+    name: string;
+  } | null>(null);
+  const [deleting, setDeleting] = React.useState(false);
   const [perForm, setPerForm] = React.useState({
     name: '2026/2027',
     semester: 'genap' as 'ganjil' | 'genap',
@@ -155,6 +161,22 @@ export default function AdminAkademikPage() {
     }
   };
 
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await academicService.delete(deleteTarget.entity, deleteTarget.id);
+      setNotice(`${deleteTarget.name} berhasil dihapus.`);
+      setDeleteTarget(null);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menghapus data akademik.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const visibleSubjects = subjects.filter(
     (s) => subjectCatFilter === 'all' || s.category === subjectCatFilter
   );
@@ -232,23 +254,34 @@ export default function AdminAkademikPage() {
                 <p className="text-xs text-slate-muted">
                   {g.schedule_text || '-'} • {g.room_name || '-'}
                 </p>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setGroupForm({
-                      id: g.id,
-                      name: g.name,
-                      level: g.level,
-                      teacher_id: g.teacher_id || '',
-                      schedule_text: g.schedule_text || '',
-                      room_name: g.room_name || '',
-                    });
-                    setGroupModal(true);
-                  }}
-                >
-                  Edit
-                </Button>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setGroupForm({
+                        id: g.id,
+                        name: g.name,
+                        level: g.level,
+                        teacher_id: g.teacher_id || '',
+                        schedule_text: g.schedule_text || '',
+                        room_name: g.room_name || '',
+                      });
+                      setGroupModal(true);
+                    }}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                    onClick={() => setDeleteTarget({ entity: 'group', id: g.id, name: g.name })}
+                    title="Hapus kelompok"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Hapus
+                  </Button>
+                </div>
               </div>
             ))}
           </div>
@@ -313,6 +346,7 @@ export default function AdminAkademikPage() {
                       </Badge>
                     </td>
                     <td className="px-3 py-2.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
                       <Button
                         size="sm"
                         variant="outline"
@@ -330,6 +364,16 @@ export default function AdminAkademikPage() {
                       >
                         Edit
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                        onClick={() => setDeleteTarget({ entity: 'subject', id: s.id, name: s.name })}
+                        title="Hapus materi"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Hapus
+                      </Button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -362,15 +406,26 @@ export default function AdminAkademikPage() {
                       {p.start_date} s/d {p.end_date}
                     </p>
                   </div>
-                  {p.is_active ? (
-                    <Badge tone="emerald">
-                      <CheckCircle2 className="h-3 w-3" /> Aktif
-                    </Badge>
-                  ) : (
-                    <Button size="sm" variant="outline" onClick={() => handleActivatePeriod(p.id)}>
-                      Aktifkan
+                  <div className="flex items-center gap-2">
+                    {p.is_active ? (
+                      <Badge tone="emerald">
+                        <CheckCircle2 className="h-3 w-3" /> Aktif
+                      </Badge>
+                    ) : (
+                      <Button size="sm" variant="outline" onClick={() => handleActivatePeriod(p.id)}>
+                        Aktifkan
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                      onClick={() => setDeleteTarget({ entity: 'period', id: p.id, name: `${p.name} (${p.semester})` })}
+                      title="Hapus semester"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Hapus
                     </Button>
-                  )}
+                  </div>
                 </div>
               </div>
             ))}
@@ -570,6 +625,36 @@ export default function AdminAkademikPage() {
             <Button type="submit">Simpan</Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        title="Hapus Data Akademik"
+        subtitle="Data yang masih digunakan santri atau riwayat akademik tidak dapat dihapus."
+        size="sm"
+      >
+        {deleteTarget && (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-dark">
+              Yakin ingin menghapus <span className="font-semibold">{deleteTarget.name}</span>?
+            </p>
+            {error && <Alert tone="danger">{error}</Alert>}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" disabled={deleting} onClick={() => setDeleteTarget(null)}>
+                Batal
+              </Button>
+              <Button
+                type="button"
+                className="bg-red-600 hover:bg-red-700"
+                loading={deleting}
+                onClick={handleDelete}
+              >
+                <Trash2 className="h-4 w-4" /> Hapus
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

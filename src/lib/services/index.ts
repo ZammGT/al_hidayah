@@ -200,6 +200,11 @@ export const academicService = {
       method: 'POST',
       body: JSON.stringify({ entity: 'subject', payload: input }),
     }),
+  delete: (entity: 'group' | 'subject' | 'period', id: string) =>
+    apiFetch<{ ok: boolean }>('/api/data/academics', {
+      method: 'DELETE',
+      body: JSON.stringify({ entity, id }),
+    }),
 };
 
 export const attendanceService = {

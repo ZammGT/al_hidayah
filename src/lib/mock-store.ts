@@ -939,6 +939,22 @@ export function mockUpsertGroup(
   return group;
 }
 
+export function mockDeleteGroup(actor: SessionUser, id: string): void {
+  const db = getDb();
+  const group = db.groups.find((item) => item.id === id);
+  if (!group) throw new Error('Kelompok tidak ditemukan.');
+  if (
+    db.students.some((student) => student.group_id === id) ||
+    db.attendances.some((attendance) => attendance.group_id === id) ||
+    db.reportCards.some((report) => report.group_id === id) ||
+    db.ppdbApplications.some((application) => application.assigned_group_id === id)
+  ) {
+    throw new Error('Kelompok tidak dapat dihapus karena masih terhubung dengan santri atau riwayat akademik.');
+  }
+  db.groups = db.groups.filter((item) => item.id !== id);
+  addAudit(actor, 'group_delete', 'groups', id, { name: group.name }, null);
+}
+
 export function mockListSubjects(includeInactive = false): MasterSubject[] {
   const db = getDb();
   return db.subjects
@@ -977,6 +993,36 @@ export function mockUpsertSubject(
   db.subjects.push(subject);
   addAudit(actor, 'subject_create', 'master_subjects', subject.id, null, { name: subject.name, category: subject.category });
   return subject;
+}
+
+export function mockDeleteSubject(actor: SessionUser, id: string): void {
+  const db = getDb();
+  const subject = db.subjects.find((item) => item.id === id);
+  if (!subject) throw new Error('Materi tidak ditemukan.');
+  if (
+    db.reportCardItems.some((item) => item.subject_id === id) ||
+    db.progressLogs.some((log) => log.subject_id === id)
+  ) {
+    throw new Error('Materi tidak dapat dihapus karena sudah digunakan pada progres atau rapor. Nonaktifkan materi jika tidak ingin dipakai lagi.');
+  }
+  db.subjects = db.subjects.filter((item) => item.id !== id);
+  addAudit(actor, 'subject_delete', 'master_subjects', id, { name: subject.name }, null);
+}
+
+export function mockDeletePeriod(actor: SessionUser, id: string): void {
+  const db = getDb();
+  const period = db.periods.find((item) => item.id === id);
+  if (!period) throw new Error('Semester tidak ditemukan.');
+  if (period.is_active) throw new Error('Semester aktif tidak dapat dihapus. Aktifkan semester lain terlebih dahulu.');
+  if (
+    db.groups.some((group) => group.period_id === id) ||
+    db.attendances.some((attendance) => attendance.period_id === id) ||
+    db.reportCards.some((report) => report.period_id === id)
+  ) {
+    throw new Error('Semester tidak dapat dihapus karena masih memiliki kelompok atau riwayat akademik.');
+  }
+  db.periods = db.periods.filter((item) => item.id !== id);
+  addAudit(actor, 'period_delete', 'academic_periods', id, { name: period.name, semester: period.semester }, null);
 }
 
 // ============================================================================

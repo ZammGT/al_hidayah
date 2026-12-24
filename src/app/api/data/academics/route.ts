@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   mockActivatePeriod,
   mockCreatePeriod,
+  mockDeleteGroup,
+  mockDeletePeriod,
+  mockDeleteSubject,
   mockListGroups,
   mockListPeriods,
   mockListSubjects,
@@ -178,6 +181,88 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ period: mockActivatePeriod(auth, id) });
     }
     return NextResponse.json({ error: 'Aksi tidak valid.' }, { status: 400 });
+  } catch (err) {
+    return NextResponse.json({ error: friendlyErrorMessage(err) }, { status: 400 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const auth = requireApiAdmin(req);
+    if (auth instanceof NextResponse) return auth;
+    const { entity, id } = await req.json();
+    if (!id || !['group', 'subject', 'period'].includes(entity)) {
+      return NextResponse.json({ error: 'Jenis data dan ID wajib disertakan.' }, { status: 400 });
+    }
+
+    if (isMockMode()) {
+      if (entity === 'group') mockDeleteGroup(auth, id);
+      else if (entity === 'subject') mockDeleteSubject(auth, id);
+      else mockDeletePeriod(auth, id);
+      return NextResponse.json({ ok: true });
+    }
+
+    const supabase = createSupabaseAdminClient();
+    if (entity === 'group') {
+      const [students, attendances, reports, applications] = await Promise.all([
+        supabase.from('students').select('id', { count: 'exact', head: true }).eq('group_id', id),
+        supabase.from('attendances').select('id', { count: 'exact', head: true }).eq('group_id', id),
+        supabase.from('report_cards').select('id', { count: 'exact', head: true }).eq('group_id', id),
+        supabase.from('ppdb_applications').select('id', { count: 'exact', head: true }).eq('assigned_group_id', id),
+      ]);
+      const error = students.error || attendances.error || reports.error || applications.error;
+      if (error) throw error;
+      if ((students.count ?? 0) + (attendances.count ?? 0) + (reports.count ?? 0) + (applications.count ?? 0) > 0) {
+        return NextResponse.json({
+          error: 'Kelompok tidak dapat dihapus karena masih terhubung dengan santri atau riwayat akademik.',
+        }, { status: 409 });
+      }
+      const { error: deleteError } = await supabase.from('groups').delete().eq('id', id);
+      if (deleteError) throw deleteError;
+    } else if (entity === 'subject') {
+      const [reportItems, progressLogs] = await Promise.all([
+        supabase.from('report_card_items').select('id', { count: 'exact', head: true }).eq('subject_id', id),
+        supabase.from('daily_progress_logs').select('id', { count: 'exact', head: true }).eq('subject_id', id),
+      ]);
+      const error = reportItems.error || progressLogs.error;
+      if (error) throw error;
+      if ((reportItems.count ?? 0) + (progressLogs.count ?? 0) > 0) {
+        return NextResponse.json({
+          error: 'Materi tidak dapat dihapus karena sudah digunakan pada progres atau rapor. Nonaktifkan materi jika tidak ingin dipakai lagi.',
+        }, { status: 409 });
+      }
+      const { error: deleteError } = await supabase.from('master_subjects').delete().eq('id', id);
+      if (deleteError) throw deleteError;
+    } else {
+      const { data: period, error: periodError } = await supabase
+        .from('academic_periods')
+        .select('id, is_active')
+        .eq('id', id)
+        .maybeSingle();
+      if (periodError) throw periodError;
+      if (!period) return NextResponse.json({ error: 'Semester tidak ditemukan.' }, { status: 404 });
+      if (period.is_active) {
+        return NextResponse.json({
+          error: 'Semester aktif tidak dapat dihapus. Aktifkan semester lain terlebih dahulu.',
+        }, { status: 409 });
+      }
+      const [groups, attendances, reports] = await Promise.all([
+        supabase.from('groups').select('id', { count: 'exact', head: true }).eq('period_id', id),
+        supabase.from('attendances').select('id', { count: 'exact', head: true }).eq('period_id', id),
+        supabase.from('report_cards').select('id', { count: 'exact', head: true }).eq('period_id', id),
+      ]);
+      const error = groups.error || attendances.error || reports.error;
+      if (error) throw error;
+      if ((groups.count ?? 0) + (attendances.count ?? 0) + (reports.count ?? 0) > 0) {
+        return NextResponse.json({
+          error: 'Semester tidak dapat dihapus karena masih memiliki kelompok atau riwayat akademik.',
+        }, { status: 409 });
+      }
+      const { error: deleteError } = await supabase.from('academic_periods').delete().eq('id', id);
+      if (deleteError) throw deleteError;
+    }
+
+    return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json({ error: friendlyErrorMessage(err) }, { status: 400 });
   }
