@@ -15,7 +15,62 @@ export async function GET(req: NextRequest) {
     const student_id = req.nextUrl.searchParams.get('studentId') || undefined;
     const group_id = req.nextUrl.searchParams.get('groupId') || undefined;
     const date = req.nextUrl.searchParams.get('date') || undefined;
-    return NextResponse.json({ logs: mockListProgressLogs(auth, { student_id, group_id, date }) });
+
+    if (isMockMode()) {
+      return NextResponse.json({ logs: mockListProgressLogs(auth, { student_id, group_id, date }) });
+    }
+
+    const supabase = createSupabaseAdminClient();
+    const { data: groups, error: groupsError } = await supabase
+      .from('groups')
+      .select('id, teacher_id');
+    if (groupsError) throw groupsError;
+
+    const allowedGroupIds = auth.role === 'admin'
+      ? null
+      : new Set((groups ?? []).filter((group) => group.teacher_id === auth.id).map((group) => group.id));
+
+    let query = supabase
+      .from('daily_progress_logs')
+      .select('*')
+      .order('log_date', { ascending: false })
+      .order('created_at', { ascending: false });
+    if (student_id) query = query.eq('student_id', student_id);
+    if (date) query = query.eq('log_date', date);
+
+    if (allowedGroupIds) {
+      if (allowedGroupIds.size === 0) return NextResponse.json({ logs: [] });
+      const { data: students, error: studentsError } = await supabase
+        .from('students')
+        .select('id')
+        .in('group_id', [...allowedGroupIds]);
+      if (studentsError) throw studentsError;
+      let studentIds = (students ?? []).map((student) => student.id);
+      if (group_id) {
+        if (!allowedGroupIds.has(group_id)) return NextResponse.json({ logs: [] });
+        const { data: groupedStudents, error } = await supabase
+          .from('students')
+          .select('id')
+          .eq('group_id', group_id);
+        if (error) throw error;
+        studentIds = (groupedStudents ?? []).map((student) => student.id);
+      }
+      if (studentIds.length === 0) return NextResponse.json({ logs: [] });
+      query = query.in('student_id', studentIds);
+    } else if (group_id) {
+      const { data: students, error } = await supabase
+        .from('students')
+        .select('id')
+        .eq('group_id', group_id);
+      if (error) throw error;
+      const studentIds = (students ?? []).map((student) => student.id);
+      if (studentIds.length === 0) return NextResponse.json({ logs: [] });
+      query = query.in('student_id', studentIds);
+    }
+
+    const { data: logs, error } = await query;
+    if (error) throw error;
+    return NextResponse.json({ logs: logs ?? [] });
   } catch (err) {
     return NextResponse.json({ error: friendlyErrorMessage(err) }, { status: 500 });
   }
@@ -29,40 +84,111 @@ export async function POST(req: NextRequest) {
 
     if (!isMockMode()) {
       const supabase = createSupabaseAdminClient();
-      const { student_id, log_date, attendance, note, tracks } = body;
 
-      // 1. Pastikan santri benar-benar ada di Supabase
-      const { data: student, error: studentError } = await supabase
-        .from('students')
-        .select('id, group_id')
-        .eq('id', student_id)
-        .maybeSingle();
+      if (body.mode === 'batch') {
+        const entries = Array.isArray(body.entries) ? body.entries : [];
+        if (!body.log_date || !body.track_type || !entries.length) {
+          return NextResponse.json({ error: 'Tanggal, jenis setoran, dan daftar santri wajib diisi.' }, { status: 400 });
+        }
 
-      if (studentError) throw studentError;
-      if (!student) {
-        return NextResponse.json({ error: 'Santri tidak ditemukan.' }, { status: 404 });
+        const studentIds = entries.map((entry: { student_id: string }) => entry.student_id);
+        const { data: students, error: studentsError } = await supabase
+          .from('students')
+          .select('id, group_id, status')
+          .in('id', studentIds);
+        if (studentsError) throw studentsError;
+
+        const studentById = new Map((students ?? []).map((student) => [student.id, student]));
+        const rows: Record<string, unknown>[] = [];
+        for (const entry of entries) {
+          const student = studentById.get(entry.student_id);
+          if (!student || student.status !== 'aktif') {
+            return NextResponse.json({ error: 'Santri aktif tidak ditemukan.' }, { status: 404 });
+          }
+          if (auth.role === 'guru') {
+            const { data: group, error } = await supabase
+              .from('groups')
+              .select('id')
+              .eq('id', student.group_id)
+              .eq('teacher_id', auth.id)
+              .maybeSingle();
+            if (error) throw error;
+            if (!group) return NextResponse.json({ error: 'Tidak memiliki akses ke santri ini.' }, { status: 403 });
+          }
+          rows.push({
+            student_id: entry.student_id,
+            recorded_by: auth.id,
+            log_date: body.log_date,
+            track_type: body.track_type,
+            subject_id: body.subject_id || null,
+            verse_range: body.verse_range || null,
+            quality: entry.quality,
+            note: entry.note?.trim() || null,
+          });
+        }
+
+        const { data: logs, error } = await supabase
+          .from('daily_progress_logs')
+          .insert(rows)
+          .select('*');
+        if (error) throw error;
+        return NextResponse.json({ logs: logs ?? [] }, { status: 201 });
       }
 
-      // 2. Simpan presensi (sesuaikan nama tabel jika berbeda, misal 'attendance' atau 'attendances')
+      const { student_id, log_date, attendance, note, tracks } = body;
+      if (!student_id || !log_date || !Array.isArray(tracks) || tracks.length === 0) {
+        return NextResponse.json({ error: 'Santri, tanggal, dan jenis setoran wajib diisi.' }, { status: 400 });
+      }
+
+      const { data: student, error: studentError } = await supabase
+        .from('students')
+        .select('id, group_id, status')
+        .eq('id', student_id)
+        .maybeSingle();
+      if (studentError) throw studentError;
+      if (!student || student.status !== 'aktif') {
+        return NextResponse.json({ error: 'Santri aktif tidak ditemukan.' }, { status: 404 });
+      }
+
+      if (auth.role === 'guru') {
+        const { data: group, error } = await supabase
+          .from('groups')
+          .select('id')
+          .eq('id', student.group_id)
+          .eq('teacher_id', auth.id)
+          .maybeSingle();
+        if (error) throw error;
+        if (!group) return NextResponse.json({ error: 'Tidak memiliki akses ke santri ini.' }, { status: 403 });
+      }
+
       if (attendance) {
+        const { data: period, error: periodError } = await supabase
+          .from('academic_periods')
+          .select('id')
+          .eq('is_active', true)
+          .maybeSingle();
+        if (periodError) throw periodError;
+        if (!period) return NextResponse.json({ error: 'Belum ada periode akademik aktif.' }, { status: 400 });
+
         const { error: attError } = await supabase
-          .from('attendance')
+          .from('attendances')
           .upsert(
             {
               student_id,
-              log_date,
+              group_id: student.group_id,
+              period_id: period.id,
+              attendance_date: log_date,
               status: attendance,
               recorded_by: auth.id,
             },
-            { onConflict: 'student_id,log_date' }
+            { onConflict: 'student_id,attendance_date' }
           );
         if (attError) throw attError;
       }
 
-      // 3. Simpan semua track setoran ke tabel progress_logs
-      const rows = (Array.isArray(tracks) ? tracks : []).map((tr: Record<string, unknown>) => ({
+      const rows = tracks.map((tr: Record<string, unknown>) => ({
         student_id,
-        teacher_id: auth.id,
+        recorded_by: auth.id,
         log_date,
         track_type: tr.track_type,
         level: tr.level ?? null,
@@ -70,18 +196,17 @@ export async function POST(req: NextRequest) {
         page_end: tr.page_end ?? null,
         subject_id: tr.subject_id ?? null,
         verse_range: tr.verse_range ?? null,
-        quality: tr.quality ?? null,
-        note: note || null,
+        quality: tr.quality,
+        note: note?.trim() || null,
       }));
 
       const { data: logs, error: logsError } = await supabase
-        .from('progress_logs')
+        .from('daily_progress_logs')
         .insert(rows)
         .select('*');
-
       if (logsError) throw logsError;
 
-      return NextResponse.json({ logs }, { status: 201 });
+      return NextResponse.json({ logs: logs ?? [] }, { status: 201 });
     }
 
     if (body.mode === 'batch') {
@@ -93,5 +218,4 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     return NextResponse.json({ error: friendlyErrorMessage(err) }, { status: 400 });
   }
-}
 }

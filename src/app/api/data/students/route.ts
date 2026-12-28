@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
       .in('id', [...new Set(visibleGroups.map((group) => group.teacher_id).filter(Boolean))]);
     if (teachersError && visibleGroups.some((group) => group.teacher_id)) throw teachersError;
 
-    let query = supabase.from('students').select('*').order('created_at', { ascending: false });
+    let query = supabase.from('students').select('*').order('created_at', { ascending: false }).eq('status', 'aktif');
     if (groupId) query = query.eq('group_id', groupId);
     if (auth.role !== 'admin') {
       if (allowedGroupIds.size === 0) return NextResponse.json({ students: [] });
@@ -43,10 +43,50 @@ export async function GET(req: NextRequest) {
 
     const { data: rows, error } = await query;
     if (error) throw error;
+    const rowIds = (rows ?? []).map((row) => row.id);
+
+    const attendancePromise = rowIds.length && date
+      ? supabase.from('attendances').select('student_id, status').eq('attendance_date', date).in('student_id', rowIds)
+      : Promise.resolve({ data: [], error: null });
+    const todayLogsPromise = rowIds.length && date
+      ? supabase.from('daily_progress_logs').select('student_id, track_type').eq('log_date', date).in('student_id', rowIds)
+      : Promise.resolve({ data: [], error: null });
+    const latestLogsPromise = rowIds.length
+      ? supabase
+          .from('daily_progress_logs')
+          .select('student_id, level, page_end, log_date')
+          .eq('track_type', 'ummi_reading')
+          .in('student_id', rowIds)
+          .order('log_date', { ascending: false })
+      : Promise.resolve({ data: [], error: null });
+
+    const [attendanceResult, todayLogsResult, latestLogsResult] = await Promise.all([
+      attendancePromise,
+      todayLogsPromise,
+      latestLogsPromise,
+    ]);
+    if (attendanceResult.error) throw attendanceResult.error;
+    if (todayLogsResult.error) throw todayLogsResult.error;
+    if (latestLogsResult.error) throw latestLogsResult.error;
+
+    const attendanceByStudent = new Map((attendanceResult.data ?? []).map((row) => [row.student_id, row.status]));
+    const todayCountByStudent = new Map<string, number>();
+    for (const row of todayLogsResult.data ?? []) {
+      todayCountByStudent.set(row.student_id, (todayCountByStudent.get(row.student_id) ?? 0) + 1);
+    }
+    const latestByStudent = new Map<string, { level: string | null; page_end: number | null }>();
+    for (const row of latestLogsResult.data ?? []) {
+      if (!latestByStudent.has(row.student_id)) {
+        latestByStudent.set(row.student_id, { level: row.level, page_end: row.page_end });
+      }
+    }
+
     const groupById = new Map(visibleGroups.map((group) => [group.id, group]));
     const teacherById = new Map((teachers ?? []).map((teacher) => [teacher.id, teacher.full_name]));
     const students: SafeStudent[] = rows.map((row) => {
       const group = row.group_id ? groupById.get(row.group_id) : undefined;
+      const latest = latestByStudent.get(row.id);
+      const todayCount = todayCountByStudent.get(row.id) ?? 0;
       const { access_code_hash: accessCodeHash, ...student } = row;
       return {
         ...student,
@@ -54,11 +94,11 @@ export async function GET(req: NextRequest) {
         group_name: group?.name ?? null,
         group_level: group?.level ?? null,
         teacher_name: group?.teacher_id ? teacherById.get(group.teacher_id) ?? null : null,
-        latest_level: group?.level ?? null,
-        latest_page: null,
-        today_attendance: null,
-        today_logs_count: 0,
-        today_summary: null,
+        latest_level: (latest?.level ?? group?.level ?? null) as SafeStudent['latest_level'],
+        latest_page: latest?.page_end ?? null,
+        today_attendance: (attendanceByStudent.get(row.id) ?? null) as SafeStudent['today_attendance'],
+        today_logs_count: todayCount,
+        today_summary: todayCount > 0 ? `${todayCount} setoran tercatat hari ini` : null,
       };
     });
     return NextResponse.json({ students });
