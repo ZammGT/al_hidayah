@@ -61,7 +61,21 @@ const { data: period } = await supabase
         .eq('period_id', period.id)
         .maybeSingle()
     : { data: null };
+const { data: itemsData } = reportCard?.id
+    ? await supabase
+        .from('report_card_items') // sesuaikan jika nama tabel nilaimu berbeda
+        .select('*')
+        .eq('report_card_id', reportCard.id)
+    : { data: [] };
 
+  const numericScores = (itemsData ?? [])
+    .map((it) => it.score_numeric)
+    .filter((val): val is number => typeof val === 'number');
+
+  const calculatedAvg =
+    numericScores.length > 0
+      ? Math.round((numericScores.reduce((a, b) => a + b, 0) / numericScores.length) * 10) / 10
+      : null;
   // 3. Susun objek report agar cocok dengan tampilan JSX di bawahnya
   const report = {
     student_name: stu.full_name as string,
@@ -85,8 +99,8 @@ const { data: period } = await supabase
       izin: Number(reportCard?.izin ?? 0),
       alfa: Number(reportCard?.alfa ?? 0),
     },
-    average_score: (reportCard?.average_score ?? null) as number | null,
-    items: [] as Array<{
+   average_score: calculatedAvg,
+    items: (itemsData ?? []) as Array<{
       id: string;
       category_snapshot: SubjectCategory;
       subject_name_snapshot: string;
