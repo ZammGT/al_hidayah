@@ -47,11 +47,20 @@ export default async function CetakRaporPage({
         .single()
     : { data: null };
 
-  const { data: period } = await supabase
-    .from('periods')
+const { data: period } = await supabase
+    .from('academic_periods')
     .select('*')
     .eq('is_active', true)
     .maybeSingle();
+
+  const { data: reportCard } = period?.id
+    ? await supabase
+        .from('report_cards')
+        .select('*')
+        .eq('student_id', studentId)
+        .eq('period_id', period.id)
+        .maybeSingle()
+    : { data: null };
 
   // 3. Susun objek report agar cocok dengan tampilan JSX di bawahnya
   const report = {
@@ -68,10 +77,15 @@ export default async function CetakRaporPage({
     end_level: (grp?.level ?? 'jilid_1') as UmmiLevel,
     end_page: 1 as number | null,
     last_promotion_date: null as string | null,
-    teacher_note: '',
-    status: 'draft',
-    attendance_summary: { hadir: 0, sakit: 0, izin: 0, alfa: 0 },
-    average_score: null as number | null,
+    teacher_note: (reportCard?.teacher_note ?? '') as string,
+    status: (reportCard?.status ?? 'draft') as string,
+    attendance_summary: {
+      hadir: Number(reportCard?.hadir ?? 0),
+      sakit: Number(reportCard?.sakit ?? 0),
+      izin: Number(reportCard?.izin ?? 0),
+      alfa: Number(reportCard?.alfa ?? 0),
+    },
+    average_score: (reportCard?.average_score ?? null) as number | null,
     items: [] as Array<{
       id: string;
       category_snapshot: SubjectCategory;
@@ -92,7 +106,7 @@ export default async function CetakRaporPage({
     'worship_practice',
     'character',
   ];
-  
+
   return (
     <div className="min-h-screen bg-slate-100 pb-10">
       <style>{`@media print { @page { size: A4 portrait; margin: 10mm; } }`}</style>
