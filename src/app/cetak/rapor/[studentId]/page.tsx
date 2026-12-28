@@ -1,22 +1,88 @@
 import { PrintToolbar } from '@/components/print/print-toolbar';
 import { SUBJECT_CATEGORY_LABEL, UMMI_LEVEL_LABEL } from '@/lib/constants';
-import {
-  mockGetReportForStudent,
-  mockGetSettings,
-} from '@/lib/mock-store';
+import { mockGetSettings } from '@/lib/mock-store';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { requirePageUser } from '@/lib/route-auth';
 import { formatDateLongID } from '@/lib/utils';
-import type { SubjectCategory } from '@/types/database';
+import type { SubjectCategory, UmmiLevel } from '@/types/database';
 
 export default async function CetakRaporPage({
   params,
 }: {
   params: Promise<{ studentId: string }>;
 }) {
-  const user = await requirePageUser({ allowRole: ['admin', 'guru'] });
+  await requirePageUser({ allowRole: ['admin', 'guru'] });
   const { studentId } = await params;
-  const report = mockGetReportForStudent(user, studentId);
+  const supabase = createSupabaseAdminClient();
   const settings = mockGetSettings();
+
+  // 1. Ambil data santri langsung dari Supabase
+  const { data: stu, error: stuErr } = await supabase
+    .from('students')
+    .select('*')
+    .eq('id', studentId)
+    .single();
+
+  if (stuErr || !stu) {
+    return (
+      <div className="mx-auto mt-20 max-w-md rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-700">
+        <h1 className="text-base font-bold text-slate-900">Rapor Tidak Ditemukan</h1>
+        <p className="mt-2">
+          Santri dengan ID <code>{studentId}</code> tidak ditemukan di database Supabase.
+        </p>
+      </div>
+    );
+  }
+
+  // 2. Ambil data kelompok, guru, dan periode aktif dari Supabase
+  const { data: grp } = stu.group_id
+    ? await supabase.from('groups').select('*').eq('id', stu.group_id).single()
+    : { data: null };
+
+  const { data: teacher } = grp?.teacher_id
+    ? await supabase
+        .from('profiles')
+        .select('full_name, signature_path')
+        .eq('id', grp.teacher_id)
+        .single()
+    : { data: null };
+
+  const { data: period } = await supabase
+    .from('periods')
+    .select('*')
+    .eq('is_active', true)
+    .maybeSingle();
+
+  // 3. Susun objek report agar cocok dengan tampilan JSX di bawahnya
+  const report = {
+    student_name: stu.full_name as string,
+    student_nis: stu.nis as string,
+    guardian_name: (stu.guardian_name ?? null) as string | null,
+    group_name: (grp?.name ?? '-') as string,
+    teacher_name: (teacher?.full_name ?? '-') as string,
+    teacher_signature_path: (teacher?.signature_path ?? null) as string | null,
+    period_name: (period?.name ?? '2026/2027') as string,
+    period_semester: (period?.semester ?? 'ganjil') as string,
+    start_level: (grp?.level ?? 'jilid_1') as UmmiLevel,
+    start_page: 1 as number | null,
+    end_level: (grp?.level ?? 'jilid_1') as UmmiLevel,
+    end_page: 1 as number | null,
+    last_promotion_date: null as string | null,
+    teacher_note: '',
+    status: 'draft',
+    attendance_summary: { hadir: 0, sakit: 0, izin: 0, alfa: 0 },
+    average_score: null as number | null,
+    items: [] as Array<{
+      id: string;
+      category_snapshot: SubjectCategory;
+      subject_name_snapshot: string;
+      scoring_type_snapshot: string;
+      kkm_snapshot: number | null;
+      score_numeric: number | null;
+      score_predicate: string | null;
+      pass_status: string | null;
+    }>,
+  };
 
   const categories: SubjectCategory[] = [
     'ummi_reading',
@@ -26,7 +92,7 @@ export default async function CetakRaporPage({
     'worship_practice',
     'character',
   ];
-
+  
   return (
     <div className="min-h-screen bg-slate-100 pb-10">
       <style>{`@media print { @page { size: A4 portrait; margin: 10mm; } }`}</style>
