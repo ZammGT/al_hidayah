@@ -7,6 +7,16 @@ import { mockGetProfileById } from '@/lib/mock-store';
 import type { SessionUser } from '@/types/database';
 
 export function friendlyErrorMessage(err: unknown): string {
+  if (typeof err === 'object' && err !== null) {
+    const supabaseError = err as { message?: unknown; details?: unknown; hint?: unknown; code?: unknown };
+    const message = typeof supabaseError.message === 'string' ? supabaseError.message : '';
+    if (message) {
+      if (/fetch failed|ECONNREFUSED|timeout|paused|project is paused/i.test(message)) {
+        return 'Database sedang tidak aktif atau dalam mode jeda otomatis. Silakan aktifkan kembali database Supabase atau tunggu beberapa saat.';
+      }
+      return message;
+    }
+  }
   if (err instanceof Error) {
     const msg = err.message || '';
     if (/fetch failed|ECONNREFUSED|timeout|paused|project is paused/i.test(msg)) {

@@ -159,6 +159,18 @@ function ModularProgressSheetInner({
       setError('Aktifkan minimal 1 jenis setoran.');
       return;
     }
+    if (activeTracks.includes('daily_prayer') && !prayerId) {
+      setError('Materi Hafalan Doa Harian belum tersedia. Hubungi Admin.');
+      return;
+    }
+    if (activeTracks.includes('tahfidz') && !tahfidzId) {
+      setError('Materi Hafalan Juz Amma belum tersedia. Hubungi Admin.');
+      return;
+    }
+    if (activeTracks.includes('worship_practice') && !worshipId) {
+      setError('Materi Praktik Ibadah belum tersedia. Hubungi Admin.');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {

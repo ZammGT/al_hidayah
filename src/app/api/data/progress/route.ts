@@ -8,6 +8,12 @@ import { friendlyErrorMessage, requireApiUser } from '@/lib/route-auth';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { isMockMode } from '@/lib/utils';
 
+function optionalText(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
 export async function GET(req: NextRequest) {
   try {
     const auth = requireApiUser(req);
@@ -194,8 +200,8 @@ export async function POST(req: NextRequest) {
         level: tr.level ?? null,
         page_start: tr.page_start ?? null,
         page_end: tr.page_end ?? null,
-        subject_id: tr.subject_id ?? null,
-        verse_range: tr.verse_range ?? null,
+        subject_id: optionalText(tr.subject_id),
+        verse_range: optionalText(tr.verse_range),
         quality: tr.quality,
         note: note?.trim() || null,
       }));
