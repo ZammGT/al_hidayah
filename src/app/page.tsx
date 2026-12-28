@@ -162,7 +162,7 @@ export default function LandingPage() {
           </a>{' '}
           &amp;{' '}
           <a
-            href="https://github.com/username2"
+            href="https://github.com/FirdaMrz"
             target="_blank"
             rel="noreferrer"
             className="font-medium text-emerald-deep hover:underline"
