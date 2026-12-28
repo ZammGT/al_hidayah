@@ -317,33 +317,76 @@ export async function PATCH(req: NextRequest) {
     const auth = requireApiAdmin(req);
     if (auth instanceof NextResponse) return auth;
     const body = await req.json();
+
     if (!isMockMode()) {
-      if (body.action !== 'delivery' || !body.studentId) {
-        return NextResponse.json({ error: 'Aksi live yang didukung hanya pembaruan status distribusi.' }, { status: 400 });
-      }
       const supabase = createSupabaseAdminClient();
-      const { data: period, error: periodError } = await supabase
-        .from('academic_periods')
-        .select('id')
-        .eq('is_active', true)
-        .maybeSingle();
-      if (periodError) throw periodError;
-      if (!period) return NextResponse.json({ error: 'Belum ada semester aktif.' }, { status: 400 });
-      const delivered = Boolean(body.delivered);
-      const { data: report, error } = await supabase
-        .from('report_cards')
-        .update({
-          delivery_status: delivered ? 'sudah_dikirim' : 'belum_dikirim',
-          delivered_at: delivered ? new Date().toISOString() : null,
-        })
-        .eq('student_id', body.studentId)
-        .eq('period_id', period.id)
-        .select('*')
-        .maybeSingle();
-      if (error) throw error;
-      if (!report) return NextResponse.json({ error: 'Rapor belum tersimpan untuk santri ini.' }, { status: 404 });
-      return NextResponse.json({ report });
+
+      // 1. Aksi Lock / Unlock Rapor (untuk mode live / Supabase)
+      if (body.action === 'lock') {
+        const studentIds: string[] = Array.isArray(body.studentIds) ? body.studentIds : [];
+        if (studentIds.length === 0) {
+          return NextResponse.json({ error: 'Tidak ada santri yang dipilih.' }, { status: 400 });
+        }
+
+        // Gunakan periodId dari body jika ada, jika tidak cari semester aktif
+        let periodId = body.periodId;
+        if (!periodId) {
+          const { data: period, error: periodError } = await supabase
+            .from('academic_periods')
+            .select('id')
+            .eq('is_active', true)
+            .maybeSingle();
+          if (periodError) throw periodError;
+          if (!period) return NextResponse.json({ error: 'Belum ada semester aktif.' }, { status: 400 });
+          periodId = period.id;
+        }
+
+        const shouldLock = Boolean(body.lock);
+        const { data: reports, error } = await supabase
+          .from('report_cards')
+          .update({
+            status: shouldLock ? 'locked' : 'draft',
+            locked_by: shouldLock ? auth.id : null,
+            locked_at: shouldLock ? new Date().toISOString() : null,
+            updated_at: new Date().toISOString(),
+          })
+          .in('student_id', studentIds)
+          .eq('period_id', periodId)
+          .select('*');
+
+        if (error) throw error;
+        return NextResponse.json({ ok: true, updated: reports?.length ?? 0, reports });
+      }
+
+      // 2. Aksi Update Status Distribusi (Delivery)
+      if (body.action === 'delivery' && body.studentId) {
+        const { data: period, error: periodError } = await supabase
+          .from('academic_periods')
+          .select('id')
+          .eq('is_active', true)
+          .maybeSingle();
+        if (periodError) throw periodError;
+        if (!period) return NextResponse.json({ error: 'Belum ada semester aktif.' }, { status: 400 });
+
+        const delivered = Boolean(body.delivered);
+        const { data: report, error } = await supabase
+          .from('report_cards')
+          .update({
+            delivery_status: delivered ? 'sudah_dikirim' : 'belum_dikirim',
+            delivered_at: delivered ? new Date().toISOString() : null,
+          })
+          .eq('student_id', body.studentId)
+          .eq('period_id', period.id)
+          .select('*')
+          .maybeSingle();
+        if (error) throw error;
+        if (!report) return NextResponse.json({ error: 'Rapor belum tersimpan untuk santri ini.' }, { status: 404 });
+        return NextResponse.json({ report });
+      }
+
+      return NextResponse.json({ error: 'Aksi tidak valid.' }, { status: 400 });
     }
+
     if (body.action === 'lock') {
       const result = mockSetReportLockStatus(auth, body.studentIds || [], Boolean(body.lock), body.periodId);
       return NextResponse.json(result);
