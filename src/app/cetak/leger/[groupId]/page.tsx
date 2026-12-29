@@ -191,7 +191,7 @@ export default async function CetakLegerPage({
                   );
                 })}
                 <td className="border border-slate-300 px-2 py-1 text-center font-bold text-emerald-deep">
-                  {r.average_score ?? '-'}
+                  {r.average_score === null ? '-' : Math.round(r.average_score)}
                 </td>
                 <td className="border border-slate-300 px-2 py-1 text-center font-mono">
                   {r.attendance_summary.sakit}/{r.attendance_summary.izin}/{r.attendance_summary.alfa}
