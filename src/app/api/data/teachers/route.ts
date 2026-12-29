@@ -257,13 +257,20 @@ export async function DELETE(req: NextRequest) {
       if (profile.role === 'admin') {
         return NextResponse.json({ error: 'Akun Admin tidak dapat dihapus melalui dashboard.' }, { status: 400 });
       }
-      const { error: unassignError } = await supabase
-        .from('groups')
-        .update({ teacher_id: null })
-        .eq('teacher_id', id);
-      if (unassignError) throw unassignError;
-      const { error: deleteProfileError } = await supabase.from('profiles').delete().eq('id', id);
-      if (deleteProfileError) throw deleteProfileError;
+      const detachProfileReferences = await Promise.all([
+        supabase.from('groups').update({ teacher_id: null }).eq('teacher_id', id),
+        supabase.from('attendances').update({ recorded_by: null }).eq('recorded_by', id),
+        supabase.from('daily_progress_logs').update({ recorded_by: null }).eq('recorded_by', id),
+        supabase.from('level_promotions').update({ examiner_id: null }).eq('examiner_id', id),
+        supabase.from('level_promotions').update({ created_by: null }).eq('created_by', id),
+        supabase.from('report_cards').update({ locked_by: null }).eq('locked_by', id),
+        supabase.from('infaq_payments').update({ recorded_by: null }).eq('recorded_by', id),
+        supabase.from('tpq_documents').update({ updated_by: null }).eq('updated_by', id),
+        supabase.from('announcements').update({ created_by: null }).eq('created_by', id),
+        supabase.from('audit_logs').update({ actor_id: null }).eq('actor_id', id),
+      ]);
+      const detachError = detachProfileReferences.find(({ error }) => error)?.error;
+      if (detachError) throw detachError;
       const { error: deleteUserError } = await supabase.auth.admin.deleteUser(id);
       if (deleteUserError) throw deleteUserError;
       return NextResponse.json({ ok: true });
