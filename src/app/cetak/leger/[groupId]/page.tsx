@@ -6,6 +6,15 @@ import {
   mockListReports,
 } from '@/lib/mock-store';
 import { requirePageUser } from '@/lib/route-auth';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { isMockMode } from '@/lib/utils';
+import type { ReportCardDetail, UmmiLevel } from '@/types/database';
+
+type LegerRow = Pick<ReportCardDetail, 'student_id' | 'student_nis' | 'student_name' | 'end_level' | 'end_page' | 'average_score' | 'attendance_summary'> & {
+  items: Pick<ReportCardDetail['items'][number], 'scoring_type_snapshot' | 'subject_name_snapshot' | 'score_numeric'>[];
+};
+
+type LegerGroup = { name: string; level: UmmiLevel; teacher_name: string | null };
 
 export default async function CetakLegerPage({
   params,
@@ -14,11 +23,90 @@ export default async function CetakLegerPage({
 }) {
   const user = await requirePageUser({ allowRole: ['admin', 'guru'] });
   const { groupId } = await params;
-  const groups = mockListGroups(user);
-  const group = groups.find((g) => g.id === groupId);
-  const reports = mockListReports(user, groupId).sort(
-    (a, b) => (b.average_score ?? -1) - (a.average_score ?? -1)
-  );
+  let group: LegerGroup | null = null;
+  let reports: LegerRow[] = [];
+
+  if (isMockMode()) {
+    const groups = mockListGroups(user);
+    group = groups.find((item) => item.id === groupId) ?? null;
+    reports = mockListReports(user, groupId);
+  } else {
+    const supabase = createSupabaseAdminClient();
+    const { data: groupData, error: groupError } = await supabase
+      .from('groups')
+      .select('id, name, level, teacher_id')
+      .eq('id', groupId)
+      .maybeSingle();
+    if (groupError) throw groupError;
+
+    if (groupData && (user.role === 'admin' || groupData.teacher_id === user.id)) {
+      const [{ data: students, error: studentsError }, { data: period, error: periodError }, { data: teacher, error: teacherError }] = await Promise.all([
+        supabase.from('students').select('id, nis, full_name').eq('group_id', groupId).eq('status', 'aktif').order('full_name'),
+        supabase.from('academic_periods').select('id, start_date, end_date').eq('is_active', true).maybeSingle(),
+        groupData.teacher_id
+          ? supabase.from('profiles').select('full_name').eq('id', groupData.teacher_id).maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+      ]);
+      if (studentsError) throw studentsError;
+      if (periodError) throw periodError;
+      if (teacherError) throw teacherError;
+      group = { name: groupData.name, level: groupData.level, teacher_name: teacher?.full_name ?? null };
+
+      const studentIds = (students ?? []).map((student) => student.id);
+      if (studentIds.length) {
+        const [{ data: cards, error: cardsError }, { data: attendance, error: attendanceError }] = await Promise.all([
+          period
+            ? supabase.from('report_cards').select('id, student_id, end_level, end_page').in('student_id', studentIds).eq('period_id', period.id)
+            : Promise.resolve({ data: [], error: null }),
+          period
+            ? supabase.from('attendances').select('student_id, status').in('student_id', studentIds).gte('attendance_date', period.start_date).lte('attendance_date', period.end_date)
+            : Promise.resolve({ data: [], error: null }),
+        ]);
+        if (cardsError) throw cardsError;
+        if (attendanceError) throw attendanceError;
+
+        const cardIds = (cards ?? []).map((card) => card.id);
+        const { data: items, error: itemsError } = cardIds.length
+          ? await supabase.from('report_card_items').select('report_card_id, scoring_type_snapshot, subject_name_snapshot, score_numeric').in('report_card_id', cardIds)
+          : { data: [], error: null };
+        if (itemsError) throw itemsError;
+
+        const cardsByStudent = new Map((cards ?? []).map((card) => [card.student_id, card]));
+        const itemsByCard = new Map<string, LegerRow['items']>();
+        for (const item of items ?? []) {
+          const cardItems = itemsByCard.get(item.report_card_id) ?? [];
+          cardItems.push(item);
+          itemsByCard.set(item.report_card_id, cardItems);
+        }
+        const attendanceByStudent = new Map<string, LegerRow['attendance_summary']>();
+        for (const row of attendance ?? []) {
+          const summary = attendanceByStudent.get(row.student_id) ?? { hadir: 0, sakit: 0, izin: 0, alfa: 0 };
+          if (row.status in summary) summary[row.status as keyof typeof summary] += 1;
+          attendanceByStudent.set(row.student_id, summary);
+        }
+
+        reports = (students ?? []).map((student) => {
+          const card = cardsByStudent.get(student.id);
+          const cardItems = card ? itemsByCard.get(card.id) ?? [] : [];
+          const scores = cardItems
+            .map((item) => item.score_numeric)
+            .filter((score): score is number => typeof score === 'number');
+          return {
+            student_id: student.id,
+            student_nis: student.nis,
+            student_name: student.full_name,
+            end_level: card?.end_level ?? groupData.level,
+            end_page: card?.end_page ?? null,
+            average_score: scores.length ? scores.reduce((total, score) => total + score, 0) / scores.length : null,
+            attendance_summary: attendanceByStudent.get(student.id) ?? { hadir: 0, sakit: 0, izin: 0, alfa: 0 },
+            items: cardItems,
+          };
+        });
+      }
+    }
+  }
+
+  reports.sort((a, b) => (b.average_score ?? -1) - (a.average_score ?? -1));
   const settings = mockGetSettings();
 
   const subjectCols = Array.from(
