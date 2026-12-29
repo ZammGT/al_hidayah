@@ -23,7 +23,7 @@ import {
   Textarea,
 } from '@/components/ui/primitives';
 import { UMMI_LEVEL_LABEL } from '@/lib/constants';
-import { downloadScoreTemplate, parseScoreExcel, type ImportedScoreRow } from '@/lib/excel';
+import { downloadScoreTemplate, normalizeScoreHeader, parseScoreExcel, type ImportedScoreRow } from '@/lib/excel';
 import { academicService, reportService } from '@/lib/services';
 import { numericPredicate } from '@/lib/utils';
 import type { Group, MasterSubject, ReportCardDetail, ReportCardItem } from '@/types/database';
@@ -188,10 +188,15 @@ export default function AdminPenilaianGroupPage() {
         }
         try {
           const detail = await reportService.getByStudent(target.student_id);
+          const rowScoresByName = new Map(
+            Object.entries(row.scores).map(([name, value]) => [normalizeScoreHeader(name), Number(value)])
+          );
+          let matchedScores = 0;
           const nextItems = detail.report.items.map((item) => {
-            const value = row.scores[item.subject_name_snapshot];
+            const value = rowScoresByName.get(normalizeScoreHeader(item.subject_name_snapshot));
             if (value !== undefined && item.scoring_type_snapshot === 'numeric') {
-              const score = Number(value);
+              matchedScores += 1;
+              const score = value;
               return {
                 ...item,
                 score_numeric: score,
@@ -200,6 +205,10 @@ export default function AdminPenilaianGroupPage() {
             }
             return item;
           });
+          if (matchedScores !== rowScoresByName.size) {
+            failedRows.push(`${row.nis}: ${rowScoresByName.size - matchedScores} kolom nilai tidak cocok dengan mapel rapor`);
+            continue;
+          }
           await reportService.save({
             student_id: detail.report.student_id,
             period_id: detail.report.period_id,
@@ -319,7 +328,7 @@ export default function AdminPenilaianGroupPage() {
                       {r.attendance_summary.sakit} / {r.attendance_summary.izin} / {r.attendance_summary.alfa}
                     </td>
                     <td className="px-4 py-3 text-center font-bold text-emerald-deep">
-                      {r.average_score !== null ? r.average_score : '-'}
+                      {r.average_score !== null ? Math.round(r.average_score) : '-'}
                     </td>
                     <td className="px-4 py-3">
                       <Badge

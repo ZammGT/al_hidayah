@@ -25,6 +25,14 @@ export interface ImportedScoreRow {
   errors: string[];
 }
 
+export function normalizeScoreHeader(value: string): string {
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('id-ID')
+    .replace(/[^a-z0-9]/g, '');
+}
+
 function parseStudentBirthDate(value: unknown): string {
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
     return value.toISOString().slice(0, 10);
@@ -179,11 +187,11 @@ export async function parseScoreExcel(
   return rawRows.map((row) => {
     const errors: string[] = [];
     const normalizedRow = new Map(
-      Object.entries(row).map(([key, value]) => [key.trim().replace(/\s+/g, ' ').toLocaleLowerCase('id-ID'), value])
+      Object.entries(row).map(([key, value]) => [normalizeScoreHeader(key), value])
     );
     const getValue = (...keys: string[]) => {
       for (const key of keys) {
-        const value = normalizedRow.get(key.trim().replace(/\s+/g, ' ').toLocaleLowerCase('id-ID'));
+        const value = normalizedRow.get(normalizeScoreHeader(key));
         if (value !== undefined && value !== null && String(value).trim() !== '') return value;
       }
       return '';

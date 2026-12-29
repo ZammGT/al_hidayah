@@ -316,7 +316,7 @@ const { data: itemsData } = reportCard?.id
           <div className="flex flex-col justify-center rounded-lg border border-slate-300 bg-emerald-soft/40 p-3 text-center">
             <p className="text-[11px] font-medium text-slate-600">Rata-rata Nilai Angka</p>
             <p className="mt-1 text-2xl font-bold text-emerald-deep">
-              {report.average_score ?? '-'}
+              {report.average_score === null ? '-' : Math.round(report.average_score)}
             </p>
             <p className="text-[10px] text-slate-500">
               Status Rapor: {report.status === 'locked' ? 'Resmi / Terkunci' : report.status}
