@@ -24,7 +24,7 @@ import {
 } from '@/components/ui/primitives';
 import { UMMI_LEVEL_LABEL } from '@/lib/constants';
 import { downloadScoreTemplate, normalizeScoreHeader, parseScoreExcel, type ImportedScoreRow } from '@/lib/excel';
-import { academicService, reportService } from '@/lib/services';
+import { academicService, reportService, studentService } from '@/lib/services';
 import { numericPredicate } from '@/lib/utils';
 import type { Group, MasterSubject, ReportCardDetail, ReportCardItem } from '@/types/database';
 
@@ -160,10 +160,15 @@ export default function AdminPenilaianGroupPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
+      const { students } = await studentService.list();
+      const groupNameByNis = new Map(
+        students.map((student) => [student.nis, student.group_name || 'Tanpa kelompok'])
+      );
       const parsed = await parseScoreExcel(
         file,
         numericSubjectNames,
-        new Set(reports.map((report) => report.student_nis))
+        new Set(reports.map((report) => report.student_nis)),
+        { groupName: group?.name, groupNameByNis }
       );
       setImportRows(parsed);
       setImportOpen(true);

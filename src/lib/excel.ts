@@ -177,7 +177,8 @@ export function downloadScoreTemplate(
 export async function parseScoreExcel(
   file: File,
   subjectNames: string[],
-  validNis?: Set<string>
+  validNis?: Set<string>,
+  options?: { groupName?: string; groupNameByNis?: Map<string, string> }
 ): Promise<ImportedScoreRow[]> {
   const buffer = await file.arrayBuffer();
   const wb = XLSX.read(buffer, { type: 'array' });
@@ -199,8 +200,17 @@ export async function parseScoreExcel(
     const nis = String(getValue('NIS', 'NIS Santri', 'nis')).trim();
     const student_name = String(getValue('Nama Santri', 'Nama', 'full_name')).trim();
     const scores: Record<string, number | string> = {};
+    const headerNames = new Set([...normalizedRow.keys()]);
+    const matchedSubjectColumns = subjectNames.filter((name) => headerNames.has(normalizeScoreHeader(name))).length;
     if (!nis) errors.push('NIS wajib diisi');
-    else if (validNis && !validNis.has(nis)) errors.push('NIS tidak ditemukan di kelompok ini');
+    else if (validNis && !validNis.has(nis)) {
+      const sourceGroup = options?.groupNameByNis?.get(nis);
+      errors.push(
+        sourceGroup
+          ? `NIS terdaftar di kelompok ${sourceGroup}, bukan ${options.groupName || 'kelompok ini'}`
+          : 'NIS tidak ditemukan di kelompok ini'
+      );
+    }
     subjectNames.forEach((name) => {
       const raw = getValue(name);
       if (raw === '') return;
@@ -214,8 +224,12 @@ export async function parseScoreExcel(
         scores[name] = num;
       }
     });
-    if (Object.keys(scores).length === 0 && errors.length === 0) {
-      errors.push('Tidak ada nilai angka yang terisi');
+    if (Object.keys(scores).length === 0) {
+      errors.push(
+        matchedSubjectColumns === 0
+          ? 'Kolom mapel tidak cocok dengan template kelompok ini'
+          : 'Belum ada nilai angka yang terisi'
+      );
     }
     return { nis, student_name, scores, errors };
   });
