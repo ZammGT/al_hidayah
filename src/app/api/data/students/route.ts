@@ -273,6 +273,7 @@ export async function PATCH(req: NextRequest) {
         if (key in rest) updates[key] = rest[key];
       }
       if (typeof updates.full_name === 'string') updates.full_name = updates.full_name.trim();
+      if (typeof updates.birth_date === 'string' && !updates.birth_date.trim()) updates.birth_date = null;
       if (updates.group_id === '') updates.group_id = null;
       if (updates.gender !== undefined && updates.gender !== 'L' && updates.gender !== 'P') {
         return NextResponse.json({ error: 'Jenis kelamin santri tidak valid.' }, { status: 400 });

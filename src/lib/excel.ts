@@ -25,6 +25,26 @@ export interface ImportedScoreRow {
   errors: string[];
 }
 
+function parseStudentBirthDate(value: unknown): string {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.toISOString().slice(0, 10);
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const parsed = XLSX.SSF.parse_date_code(value);
+    if (parsed) {
+      return `${String(parsed.y).padStart(4, '0')}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`;
+    }
+  }
+  return String(value ?? '').trim();
+}
+
+function parseInfaqAmount(value: unknown): number | null {
+  if (value === undefined || value === null || String(value).trim() === '') return 50000;
+  if (typeof value === 'number') return Number.isFinite(value) ? Math.round(value) : null;
+  const digits = String(value).replace(/[^\d]/g, '');
+  return digits ? Number(digits) : null;
+}
+
 export function exportToExcel(
   filename: string,
   sheetName: string,
@@ -80,7 +100,12 @@ export async function parseStudentExcel(
     const full_name = String(row['Nama Lengkap'] ?? row['full_name'] ?? '').trim();
     const rawGender = String(row['L/P'] ?? row['gender'] ?? 'L').trim().toUpperCase();
     const gender: 'L' | 'P' = rawGender === 'P' ? 'P' : 'L';
-    const birth_date = String(row['Tanggal Lahir (YYYY-MM-DD)'] ?? row['birth_date'] ?? '').trim();
+    const birthDateValue = [
+      row['Tanggal Lahir (YYYY-MM-DD)'],
+      row['Tanggal Lahir'],
+      row['birth_date'],
+    ].find((value) => value !== undefined && value !== null && String(value).trim() !== '');
+    const birth_date = parseStudentBirthDate(birthDateValue);
     const guardian_name = String(row['Nama Wali'] ?? row['guardian_name'] ?? '').trim();
     const guardian_wa = String(row['No WA Wali'] ?? row['guardian_wa'] ?? '').trim();
     const address = String(row['Alamat'] ?? row['address'] ?? '').trim();
@@ -91,11 +116,15 @@ export async function parseStudentExcel(
       .map((s) => s.trim())
       .filter((s): s is ProgressTrack => validTracks.has(s));
     const active_tracks: ProgressTrack[] = parsedTracks.length > 0 ? parsedTracks : ['ummi_reading'];
-    const monthly_infaq_amount = Number(row['Nominal Infaq'] ?? row['monthly_infaq_amount'] ?? 50000) || 50000;
+    const infaqValue = [row['Nominal Infaq'], row['Infaq'], row['monthly_infaq_amount']]
+      .find((value) => value !== undefined && value !== null && String(value).trim() !== '');
+    const parsedInfaq = parseInfaqAmount(infaqValue);
+    const monthly_infaq_amount = parsedInfaq ?? 0;
 
     if (!nis) errors.push('NIS wajib diisi');
     if (nis && existingNis.has(nis)) errors.push('NIS sudah terdaftar');
     if (!full_name) errors.push('Nama lengkap wajib diisi');
+    if (parsedInfaq === null) errors.push('Nominal infaq harus berupa angka yang valid');
     if (group_name && !groupSet.has(group_name.toLowerCase())) {
       errors.push(`Kelompok "${group_name}" tidak ditemukan`);
     }
