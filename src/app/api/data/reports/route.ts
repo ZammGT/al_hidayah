@@ -8,6 +8,7 @@ import {
 } from '@/lib/mock-store';
 import { friendlyErrorMessage, requireApiAdmin, requireApiUser } from '@/lib/route-auth';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { isTeacherAssignedToGroup, getTeacherGroupIds } from '@/lib/group-access';
 import { isMockMode } from '@/lib/utils';
 import type { ReportCardDetail, ReportCardItem, SessionUser } from '@/types/database';
 
@@ -33,7 +34,7 @@ async function getLiveReportDetail(
   ]);
   if (periodsError) throw periodsError;
   if (groupError) throw groupError;
-  if (user.role === 'guru' && group?.teacher_id !== user.id) {
+  if (user.role === 'guru' && !(await isTeacherAssignedToGroup(supabase, user.id, group?.id ?? null))) {
     throw new Error('Tidak memiliki akses ke rapor santri ini.');
   }
   if (!group) throw new Error('Santri belum ditempatkan ke kelompok.');
@@ -153,9 +154,10 @@ export async function GET(req: NextRequest) {
         : (periods ?? []).find((item) => item.is_active) ?? periods?.[0];
       if (!period) return NextResponse.json({ reports: [] });
 
-      const userGroups = auth.role === 'admin'
-        ? allGroups ?? []
-        : (allGroups ?? []).filter((group) => group.teacher_id === auth.id);
+      const allowedGroupIds = auth.role === 'admin'
+        ? new Set((allGroups ?? []).map((group) => group.id))
+        : new Set(await getTeacherGroupIds(supabase, auth.id));
+      const userGroups = (allGroups ?? []).filter((group) => allowedGroupIds.has(group.id));
       const visibleGroups = groupId
         ? userGroups.filter((group) => group.id === groupId)
         : userGroups;

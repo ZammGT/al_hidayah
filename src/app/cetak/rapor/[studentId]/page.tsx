@@ -1,6 +1,6 @@
 import { PrintToolbar } from '@/components/print/print-toolbar';
 import { SUBJECT_CATEGORY_LABEL, UMMI_LEVEL_LABEL } from '@/lib/constants';
-import { mockGetSettings } from '@/lib/mock-store';
+import { getPrintSettings, resolvePrintSettingsImages, resolvePrivatePrintImage } from '@/lib/print-settings';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { requirePageUser } from '@/lib/route-auth';
 import { formatDateLongID } from '@/lib/utils';
@@ -14,7 +14,7 @@ export default async function CetakRaporPage({
   await requirePageUser({ allowRole: ['admin', 'guru'] });
   const { studentId } = await params;
   const supabase = createSupabaseAdminClient();
-  const settings = mockGetSettings();
+  const settings = await resolvePrintSettingsImages(await getPrintSettings());
 
   // 1. Ambil data santri langsung dari Supabase
   const { data: stu, error: stuErr } = await supabase
@@ -67,6 +67,7 @@ const { data: itemsData } = reportCard?.id
         .select('*')
         .eq('report_card_id', reportCard.id)
     : { data: [] };
+  const teacherSignaturePath = await resolvePrivatePrintImage(teacher?.signature_path ?? null);
 
   const numericScores = (itemsData ?? [])
     .map((it) => it.score_numeric)
@@ -83,7 +84,7 @@ const { data: itemsData } = reportCard?.id
     guardian_name: (stu.guardian_name ?? null) as string | null,
     group_name: (grp?.name ?? '-') as string,
     teacher_name: (teacher?.full_name ?? '-') as string,
-    teacher_signature_path: (teacher?.signature_path ?? null) as string | null,
+    teacher_signature_path: teacherSignaturePath,
     period_name: (period?.name ?? '2026/2027') as string,
     period_semester: (period?.semester ?? 'ganjil') as string,
     start_level: (grp?.level ?? 'jilid_1') as UmmiLevel,
@@ -131,13 +132,21 @@ const { data: itemsData } = reportCard?.id
         <header className="mb-5 flex items-center gap-4 border-b-4 border-double border-emerald-deep pb-4">
           {settings.logo_path ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={settings.logo_path} alt="Logo TPQ" className="h-16 w-16 object-contain" />
+            <img src={settings.logo_path} alt="Logo TPQ" loading="eager" className="h-16 w-16 shrink-0 object-contain" />
           ) : (
             <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border-2 border-emerald-deep bg-emerald-soft font-serif text-xl font-bold text-emerald-deep">
               AH
             </div>
           )}
           <div className="flex-1 text-center">
+            {settings.letterhead_path ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={settings.letterhead_path} alt="Kop surat TPQ" loading="eager" className="mx-auto mb-1 max-h-20 max-w-full object-contain" />
+            ) : (
+              <p className="text-[11px] font-semibold text-gold-accent uppercase">
+                {settings.letterhead_text || "TAMAN PENDIDIKAN AL-QUR'AN • METODE UMMI"}
+              </p>
+            )}
             <p className="text-[11px] font-semibold tracking-wider text-gold-accent uppercase">
               {settings.letterhead_text || "TAMAN PENDIDIKAN AL-QUR'AN • METODE UMMI"}
             </p>
@@ -343,7 +352,8 @@ const { data: itemsData } = reportCard?.id
                 <img
                   src={settings.stamp_path}
                   alt="Stempel"
-                  className="pointer-events-none absolute h-16 w-16 opacity-60 object-contain"
+                  loading="eager"
+                  className="pointer-events-none absolute h-16 w-16 object-contain opacity-60"
                 />
               )}
               {settings.headmaster_signature_path ? (
@@ -351,6 +361,7 @@ const { data: itemsData } = reportCard?.id
                 <img
                   src={settings.headmaster_signature_path}
                   alt="TTD Kepala"
+                  loading="eager"
                   className="h-12 object-contain"
                 />
               ) : (
@@ -371,6 +382,7 @@ const { data: itemsData } = reportCard?.id
                 <img
                   src={report.teacher_signature_path}
                   alt="TTD Guru"
+                  loading="eager"
                   className="h-12 object-contain"
                 />
               ) : (

@@ -1,12 +1,14 @@
 import { PrintToolbar } from '@/components/print/print-toolbar';
 import { UMMI_LEVEL_LABEL } from '@/lib/constants';
 import {
-  mockGetSettings,
   mockListGroups,
   mockListReports,
+  mockListTeachers,
 } from '@/lib/mock-store';
+import { getPrintSettings, resolvePrintSettingsImages, resolvePrivatePrintImage } from '@/lib/print-settings';
 import { requirePageUser } from '@/lib/route-auth';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { isTeacherAssignedToGroup } from '@/lib/group-access';
 import { isMockMode } from '@/lib/utils';
 import type { ReportCardDetail, UmmiLevel } from '@/types/database';
 
@@ -23,6 +25,7 @@ export default async function CetakLegerPage({
 }) {
   const user = await requirePageUser({ allowRole: ['admin', 'guru'] });
   const { groupId } = await params;
+  let teacherSignaturePath: string | null = null;
   let group: LegerGroup | null = null;
   let reports: LegerRow[] = [];
 
@@ -30,6 +33,8 @@ export default async function CetakLegerPage({
     const groups = mockListGroups(user);
     group = groups.find((item) => item.id === groupId) ?? null;
     reports = mockListReports(user, groupId);
+    const teacher = mockListTeachers().find((item) => item.group_ids.includes(groupId));
+    teacherSignaturePath = teacher?.signature_path ?? null;
   } else {
     const supabase = createSupabaseAdminClient();
     const { data: groupData, error: groupError } = await supabase
@@ -39,18 +44,19 @@ export default async function CetakLegerPage({
       .maybeSingle();
     if (groupError) throw groupError;
 
-    if (groupData && (user.role === 'admin' || groupData.teacher_id === user.id)) {
+    if (groupData && (user.role === 'admin' || await isTeacherAssignedToGroup(supabase, user.id, groupId))) {
       const [{ data: students, error: studentsError }, { data: period, error: periodError }, { data: teacher, error: teacherError }] = await Promise.all([
         supabase.from('students').select('id, nis, full_name').eq('group_id', groupId).eq('status', 'aktif').order('full_name'),
         supabase.from('academic_periods').select('id, start_date, end_date').eq('is_active', true).maybeSingle(),
         groupData.teacher_id
-          ? supabase.from('profiles').select('full_name').eq('id', groupData.teacher_id).maybeSingle()
+          ? supabase.from('profiles').select('full_name, signature_path').eq('id', groupData.teacher_id).maybeSingle()
           : Promise.resolve({ data: null, error: null }),
       ]);
       if (studentsError) throw studentsError;
       if (periodError) throw periodError;
       if (teacherError) throw teacherError;
       group = { name: groupData.name, level: groupData.level, teacher_name: teacher?.full_name ?? null };
+      teacherSignaturePath = await resolvePrivatePrintImage(teacher?.signature_path ?? null);
 
       const studentIds = (students ?? []).map((student) => student.id);
       if (studentIds.length) {
@@ -107,7 +113,7 @@ export default async function CetakLegerPage({
   }
 
   reports.sort((a, b) => (b.average_score ?? -1) - (a.average_score ?? -1));
-  const settings = mockGetSettings();
+  const settings = await resolvePrintSettingsImages(await getPrintSettings());
 
   const subjectCols = Array.from(
     new Set(
@@ -125,11 +131,22 @@ export default async function CetakLegerPage({
       <PrintToolbar title={`Leger Nilai — ${group?.name || 'Kelompok'}`} />
 
       <article className="print-sheet mx-auto my-6 w-full max-w-[277mm] rounded-xl border border-slate-200 bg-white p-6 shadow-md text-slate-900">
-        <header className="mb-4 border-b-2 border-emerald-deep pb-3 text-center">
-          <h1 className="font-serif text-xl font-bold text-emerald-deep">
-            LEGER NILAI KELOMPOK — {settings.name}
-          </h1>
-          <p className="text-xs text-slate-600">
+        <header className="mb-4 border-b-2 border-emerald-deep pb-3">
+          <div className="mb-2 flex items-center justify-center gap-4">
+            {settings.logo_path && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={settings.logo_path} alt="Logo TPQ" loading="eager" className="h-14 w-14 shrink-0 object-contain" />
+            )}
+            <div className="text-center">
+              <h1 className="font-serif text-xl font-bold text-emerald-deep">
+                LEGER NILAI KELOMPOK — {settings.name}
+              </h1>
+              <p className="text-[10px] text-slate-600">
+                {settings.address || ''}{settings.phone ? ` • ${settings.phone}` : ''}
+              </p>
+            </div>
+          </div>
+          <p className="text-center text-xs text-slate-600">
             Kelompok: <strong>{group?.name || '-'}</strong> (
             {group ? UMMI_LEVEL_LABEL[group.level] : '-'}) • Pengajar:{' '}
             <strong>{group?.teacher_name || '-'}</strong> • Semester Ganjil 2026/2027
@@ -187,14 +204,28 @@ export default async function CetakLegerPage({
         <footer className="avoid-break mt-8 grid grid-cols-2 gap-8 text-center text-xs">
           <div>
             <p>Mengetahui, Kepala / Koordinator TPQ</p>
-            <div className="h-14" />
+            <div className="relative flex h-14 items-center justify-center">
+              {settings.stamp_path && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={settings.stamp_path} alt="Stempel" loading="eager" className="pointer-events-none absolute h-14 w-14 object-contain opacity-60" />
+              )}
+              {settings.headmaster_signature_path && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={settings.headmaster_signature_path} alt="TTD Kepala" loading="eager" className="relative z-10 h-12 object-contain" />
+              )}
+            </div>
             <p className="mx-auto w-56 border-t border-slate-400 pt-1 font-semibold">
               {settings.headmaster_name || 'H. Sulaiman'}
             </p>
           </div>
           <div>
             <p>Ustadz/ah Pengajar Kelompok</p>
-            <div className="h-14" />
+            <div className="flex h-14 items-center justify-center">
+              {teacherSignaturePath && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={teacherSignaturePath} alt="TTD Guru" loading="eager" className="h-12 object-contain" />
+              )}
+            </div>
             <p className="mx-auto w-56 border-t border-slate-400 pt-1 font-semibold">
               {group?.teacher_name || '-'}
             </p>

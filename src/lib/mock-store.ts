@@ -72,6 +72,7 @@ interface MockDatabase {
   credentials: MockCredential[];
   periods: AcademicPeriod[];
   groups: Group[];
+  groupTeacherIds: Record<string, string[]>;
   students: Student[];
   subjects: MasterSubject[];
   attendances: Attendance[];
@@ -118,6 +119,7 @@ function getDb(): MockDatabase {
       credentials,
       periods: structuredClone(SEED_PERIODS),
       groups: structuredClone(SEED_GROUPS),
+      groupTeacherIds: Object.fromEntries(SEED_GROUPS.map((group) => [group.id, group.teacher_id ? [group.teacher_id] : []])),
       students: buildSeedStudents((code) => hashAccessCode(code)),
       subjects: structuredClone(SEED_SUBJECTS),
       attendances: buildSeedAttendances(),
@@ -137,7 +139,14 @@ function getDb(): MockDatabase {
       ppdbCounter: 6,
     };
   }
+  g.__tpqMockDb.groupTeacherIds ??= Object.fromEntries(
+    g.__tpqMockDb.groups.map((group) => [group.id, group.teacher_id ? [group.teacher_id] : []])
+  );
   return g.__tpqMockDb;
+}
+
+function getGroupTeacherIds(db: MockDatabase, group: Group): string[] {
+  return [...new Set([...(db.groupTeacherIds[group.id] ?? []), ...(group.teacher_id ? [group.teacher_id] : [])])];
 }
 
 function addAudit(
@@ -245,7 +254,8 @@ function computeAverage(items: ReportCardItem[]): number | null {
 function ensureGroupAllowed(db: MockDatabase, user: SessionUser, groupId: string | null): boolean {
   if (user.role === 'admin') return true;
   if (!groupId) return false;
-  return db.groups.some((gr) => gr.id === groupId && gr.teacher_id === user.id);
+  const group = db.groups.find((gr) => gr.id === groupId);
+  return Boolean(group && getGroupTeacherIds(db, group).includes(user.id));
 }
 
 // ============================================================================
@@ -557,7 +567,7 @@ export function mockGetAdminDashboard(periodId?: string): AdminDashboardStats {
 export function mockListTeachers(): Array<Profile & { group_ids: string[]; group_names: string[] }> {
   const db = getDb();
   return db.profiles.map((p) => {
-    const grps = db.groups.filter((gr) => gr.teacher_id === p.id);
+    const grps = db.groups.filter((gr) => getGroupTeacherIds(db, gr).includes(p.id));
     return {
       ...p,
       group_ids: grps.map((gr) => gr.id),
@@ -608,7 +618,10 @@ export function mockCreateTeacher(
   if (input.group_ids?.length) {
     input.group_ids.forEach((gid) => {
       const grp = db.groups.find((gr) => gr.id === gid);
-      if (grp) grp.teacher_id = profile.id;
+      if (grp) {
+        db.groupTeacherIds[grp.id] = [...new Set([...getGroupTeacherIds(db, grp), profile.id])];
+        grp.teacher_id ??= profile.id;
+      }
     });
   }
   addAudit(actor, 'teacher_create', 'profiles', profile.id, null, { username, role: profile.role });
@@ -640,8 +653,12 @@ export function mockUpdateTeacher(
   if (input.signature_path !== undefined) profile.signature_path = input.signature_path;
   if (input.group_ids) {
     db.groups.forEach((gr) => {
-      if (gr.teacher_id === id && !input.group_ids?.includes(gr.id)) gr.teacher_id = null;
-      if (input.group_ids?.includes(gr.id)) gr.teacher_id = id;
+      const assignedIds = new Set(getGroupTeacherIds(db, gr));
+      if (!input.group_ids?.includes(gr.id)) assignedIds.delete(id);
+      else assignedIds.add(id);
+      db.groupTeacherIds[gr.id] = [...assignedIds];
+      if (gr.teacher_id === id && !assignedIds.has(id)) gr.teacher_id = [...assignedIds][0] ?? null;
+      if (!gr.teacher_id && input.group_ids?.includes(gr.id)) gr.teacher_id = id;
     });
   }
   addAudit(actor, 'teacher_update', 'profiles', id, null, { full_name: profile.full_name, is_active: profile.is_active });
@@ -684,7 +701,9 @@ export function mockDeleteTeacher(actor: SessionUser, id: string): void {
   db.credentials = db.credentials.filter((c) => c.profileId !== id);
 
   db.groups.forEach((gr) => {
-    if (gr.teacher_id === id) gr.teacher_id = null;
+    const assignedIds = getGroupTeacherIds(db, gr).filter((teacherId) => teacherId !== id);
+    db.groupTeacherIds[gr.id] = assignedIds;
+    if (gr.teacher_id === id) gr.teacher_id = assignedIds[0] ?? null;
   });
 
   addAudit(
@@ -704,7 +723,7 @@ export function mockListStudents(user: SessionUser, groupId?: string, dateStr = 
   const allowedGroups =
     user.role === 'admin'
       ? null
-      : new Set(db.groups.filter((gr) => gr.teacher_id === user.id).map((gr) => gr.id));
+      : new Set(db.groups.filter((gr) => getGroupTeacherIds(db, gr).includes(user.id)).map((gr) => gr.id));
 
   return db.students
     .filter((s) => {
@@ -899,10 +918,13 @@ export function mockActivatePeriod(actor: SessionUser, id: string): AcademicPeri
 export function mockListGroups(user?: SessionUser): Array<Group & { teacher_name: string | null; student_count: number }> {
   const db = getDb();
   return db.groups
-    .filter((gr) => (!user || user.role === 'admin' ? true : gr.teacher_id === user.id))
+    .filter((gr) => (!user || user.role === 'admin' ? true : getGroupTeacherIds(db, gr).includes(user.id)))
     .map((gr) => ({
       ...gr,
-      teacher_name: gr.teacher_id ? db.profiles.find((p) => p.id === gr.teacher_id)?.full_name ?? null : null,
+      teacher_name: getGroupTeacherIds(db, gr)
+        .map((teacherId) => db.profiles.find((profile) => profile.id === teacherId)?.full_name)
+        .filter((name): name is string => Boolean(name))
+        .join(', ') || null,
       student_count: db.students.filter((s) => s.group_id === gr.id && s.status === 'aktif').length,
     }));
 }
@@ -917,7 +939,16 @@ export function mockUpsertGroup(
     if (!existing) throw new Error('Kelompok tidak ditemukan.');
     existing.name = input.name.trim();
     existing.level = input.level;
-    existing.teacher_id = input.teacher_id ?? existing.teacher_id;
+    if (input.teacher_id !== undefined) {
+      if (input.teacher_id) {
+        db.groupTeacherIds[existing.id] = [...new Set([...getGroupTeacherIds(db, existing), input.teacher_id])];
+        existing.teacher_id ??= input.teacher_id;
+      } else if (existing.teacher_id) {
+        const others = getGroupTeacherIds(db, existing).filter((teacherId) => teacherId !== existing.teacher_id);
+        db.groupTeacherIds[existing.id] = others;
+        existing.teacher_id = others[0] ?? null;
+      }
+    }
     existing.schedule_text = input.schedule_text ?? existing.schedule_text;
     existing.room_name = input.room_name ?? existing.room_name;
     addAudit(actor, 'group_update', 'groups', existing.id, null, { name: existing.name });
@@ -935,6 +966,7 @@ export function mockUpsertGroup(
     created_at: new Date().toISOString(),
   };
   db.groups.push(group);
+  db.groupTeacherIds[group.id] = group.teacher_id ? [group.teacher_id] : [];
   addAudit(actor, 'group_create', 'groups', group.id, null, { name: group.name, level: group.level });
   return group;
 }

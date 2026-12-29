@@ -13,6 +13,7 @@ import {
 } from '@/lib/mock-store';
 import { friendlyErrorMessage, requireApiAdmin, requireApiUser } from '@/lib/route-auth';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { getTeacherGroupIds } from '@/lib/group-access';
 import { isMockMode } from '@/lib/utils';
 
 export async function GET(req: NextRequest) {
@@ -37,23 +38,46 @@ export async function GET(req: NextRequest) {
     if (groupsError) throw groupsError;
     if (subjectsError) throw subjectsError;
 
-    const groupsForUser = auth.role === 'admin'
-      ? rawGroups
-      : rawGroups.filter((group) => group.teacher_id === auth.id);
+    const allowedGroupIds = auth.role === 'admin'
+      ? new Set(rawGroups.map((group) => group.id))
+      : new Set(await getTeacherGroupIds(supabase, auth.id));
+    const groupsForUser = rawGroups.filter((group) => allowedGroupIds.has(group.id));
     const groupIds = groupsForUser.map((group) => group.id);
-    const teacherIds = [...new Set(groupsForUser.map((group) => group.teacher_id).filter(Boolean))];
-    const [{ data: studentRows, error: studentsError }, teachersResult] = await Promise.all([
+    const [{ data: studentRows, error: studentsError }, { data: assignments, error: assignmentsError }] = await Promise.all([
       groupIds.length
         ? supabase.from('students').select('group_id, status').in('group_id', groupIds)
         : Promise.resolve({ data: [], error: null }),
-      teacherIds.length
-        ? supabase.from('profiles').select('id, full_name').in('id', teacherIds)
+      groupIds.length
+        ? supabase.from('group_teachers').select('group_id, teacher_id').in('group_id', groupIds)
         : Promise.resolve({ data: [], error: null }),
     ]);
     if (studentsError) throw studentsError;
+    if (assignmentsError) throw assignmentsError;
+
+    const teacherIds = [...new Set([
+      ...groupsForUser.map((group) => group.teacher_id).filter(Boolean),
+      ...(assignments ?? []).map((assignment) => assignment.teacher_id),
+    ])];
+    const teachersResult = teacherIds.length
+      ? await supabase.from('profiles').select('id, full_name').in('id', teacherIds)
+      : { data: [], error: null };
     if (teachersResult.error) throw teachersResult.error;
 
     const teacherNames = new Map((teachersResult.data ?? []).map((teacher) => [teacher.id, teacher.full_name]));
+    const teachersByGroup = new Map<string, Set<string>>();
+    for (const group of groupsForUser) {
+      const names = new Set<string>();
+      if (group.teacher_id) {
+        const name = teacherNames.get(group.teacher_id);
+        if (name) names.add(name);
+      }
+      for (const assignment of assignments ?? []) {
+        if (assignment.group_id !== group.id) continue;
+        const name = teacherNames.get(assignment.teacher_id);
+        if (name) names.add(name);
+      }
+      teachersByGroup.set(group.id, names);
+    }
     const activeStudentCounts = new Map<string, number>();
     for (const student of studentRows ?? []) {
       if (student.group_id && student.status === 'aktif') {
@@ -62,7 +86,7 @@ export async function GET(req: NextRequest) {
     }
     const groups = groupsForUser.map((group) => ({
       ...group,
-      teacher_name: group.teacher_id ? teacherNames.get(group.teacher_id) ?? null : null,
+      teacher_name: [...(teachersByGroup.get(group.id) ?? [])].join(', ') || null,
       student_count: activeStudentCounts.get(group.id) ?? 0,
     }));
 

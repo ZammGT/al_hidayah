@@ -3,6 +3,7 @@ import { mockListAttendances, mockSaveBulkAttendance } from '@/lib/mock-store';
 import { friendlyErrorMessage, requireApiUser } from '@/lib/route-auth';
 import { DEMO_CURRENT_DATE } from '@/lib/constants';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { isTeacherAssignedToGroup, getTeacherGroupIds } from '@/lib/group-access';
 import { isMockMode } from '@/lib/utils';
 
 export async function GET(req: NextRequest) {
@@ -23,12 +24,7 @@ export async function GET(req: NextRequest) {
       .eq('attendance_date', date);
 
     if (auth.role !== 'admin') {
-      const { data: groups, error: groupsError } = await supabase
-        .from('groups')
-        .select('id')
-        .eq('teacher_id', auth.id);
-      if (groupsError) throw groupsError;
-      const allowed = (groups ?? []).map((group) => group.id);
+      const allowed = await getTeacherGroupIds(supabase, auth.id);
       if (!allowed.length) return NextResponse.json({ attendances: [] });
       if (groupId) {
         if (!allowed.includes(groupId)) return NextResponse.json({ attendances: [] });
@@ -82,14 +78,9 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Santri aktif tidak ditemukan.' }, { status: 404 });
       }
       if (auth.role === 'guru') {
-        const { data: group, error } = await supabase
-          .from('groups')
-          .select('id')
-          .eq('id', student.group_id)
-          .eq('teacher_id', auth.id)
-          .maybeSingle();
-        if (error) throw error;
-        if (!group) return NextResponse.json({ error: 'Tidak memiliki akses ke santri ini.' }, { status: 403 });
+        if (!(await isTeacherAssignedToGroup(supabase, auth.id, student.group_id))) {
+          return NextResponse.json({ error: 'Tidak memiliki akses ke santri ini.' }, { status: 403 });
+        }
       }
       rows.push({
         student_id: entry.student_id,

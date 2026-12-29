@@ -6,6 +6,7 @@ import {
 } from '@/lib/mock-store';
 import { friendlyErrorMessage, requireApiUser } from '@/lib/route-auth';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { isTeacherAssignedToGroup, getTeacherGroupIds } from '@/lib/group-access';
 import { isMockMode } from '@/lib/utils';
 
 function optionalText(value: unknown): string | null {
@@ -27,14 +28,9 @@ export async function GET(req: NextRequest) {
     }
 
     const supabase = createSupabaseAdminClient();
-    const { data: groups, error: groupsError } = await supabase
-      .from('groups')
-      .select('id, teacher_id');
-    if (groupsError) throw groupsError;
-
     const allowedGroupIds = auth.role === 'admin'
       ? null
-      : new Set((groups ?? []).filter((group) => group.teacher_id === auth.id).map((group) => group.id));
+      : new Set(await getTeacherGroupIds(supabase, auth.id));
 
     let query = supabase
       .from('daily_progress_logs')
@@ -112,14 +108,9 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: 'Santri aktif tidak ditemukan.' }, { status: 404 });
           }
           if (auth.role === 'guru') {
-            const { data: group, error } = await supabase
-              .from('groups')
-              .select('id')
-              .eq('id', student.group_id)
-              .eq('teacher_id', auth.id)
-              .maybeSingle();
-            if (error) throw error;
-            if (!group) return NextResponse.json({ error: 'Tidak memiliki akses ke santri ini.' }, { status: 403 });
+            if (!(await isTeacherAssignedToGroup(supabase, auth.id, student.group_id))) {
+              return NextResponse.json({ error: 'Tidak memiliki akses ke santri ini.' }, { status: 403 });
+            }
           }
           rows.push({
             student_id: entry.student_id,
@@ -157,14 +148,9 @@ export async function POST(req: NextRequest) {
       }
 
       if (auth.role === 'guru') {
-        const { data: group, error } = await supabase
-          .from('groups')
-          .select('id')
-          .eq('id', student.group_id)
-          .eq('teacher_id', auth.id)
-          .maybeSingle();
-        if (error) throw error;
-        if (!group) return NextResponse.json({ error: 'Tidak memiliki akses ke santri ini.' }, { status: 403 });
+        if (!(await isTeacherAssignedToGroup(supabase, auth.id, student.group_id))) {
+          return NextResponse.json({ error: 'Tidak memiliki akses ke santri ini.' }, { status: 403 });
+        }
       }
 
       if (attendance) {

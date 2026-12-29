@@ -3,6 +3,7 @@ import { generateUniqueAccessCode } from '@/lib/access-code';
 import { mockCreateStudent, mockListGroups, mockListStudents, mockUpdateStudent, mockDeleteStudent } from '@/lib/mock-store';
 import { friendlyErrorMessage, requireApiAdmin, requireApiUser } from '@/lib/route-auth';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { getTeacherGroupIds } from '@/lib/group-access';
 import { isMockMode } from '@/lib/utils';
 import type { ProgressTrack, SafeStudent } from '@/types/database';
 
@@ -19,20 +20,26 @@ export async function GET(req: NextRequest) {
     }
 
     const supabase = createSupabaseAdminClient();
-    const { data: groups, error: groupsError } = await supabase
-      .from('groups')
-      .select('id, name, level, teacher_id');
+    const [{ data: groups, error: groupsError }, { data: assignments, error: assignmentsError }] = await Promise.all([
+      supabase.from('groups').select('id, name, level, teacher_id'),
+      supabase.from('group_teachers').select('group_id, teacher_id'),
+    ]);
     if (groupsError) throw groupsError;
+    if (assignmentsError) throw assignmentsError;
 
-    const visibleGroups = auth.role === 'admin'
-      ? groups
-      : groups.filter((group) => group.teacher_id === auth.id);
+    const accessibleGroupIds = auth.role === 'admin'
+      ? new Set(groups.map((group) => group.id))
+      : new Set(await getTeacherGroupIds(supabase, auth.id));
+    const visibleGroups = groups.filter((group) => accessibleGroupIds.has(group.id));
     const allowedGroupIds = new Set(visibleGroups.map((group) => group.id));
-    const { data: teachers, error: teachersError } = await supabase
-      .from('profiles')
-      .select('id, full_name')
-      .in('id', [...new Set(visibleGroups.map((group) => group.teacher_id).filter(Boolean))]);
-    if (teachersError && visibleGroups.some((group) => group.teacher_id)) throw teachersError;
+    const teacherIds = [...new Set([
+      ...visibleGroups.map((group) => group.teacher_id).filter(Boolean),
+      ...(assignments ?? []).filter((assignment) => accessibleGroupIds.has(assignment.group_id)).map((assignment) => assignment.teacher_id),
+    ])];
+    const { data: teachers, error: teachersError } = teacherIds.length
+      ? await supabase.from('profiles').select('id, full_name').in('id', teacherIds)
+      : { data: [], error: null };
+    if (teachersError) throw teachersError;
 
     let query = supabase.from('students').select('*').order('created_at', { ascending: false }).eq('status', 'aktif');
     if (groupId) query = query.eq('group_id', groupId);
@@ -83,6 +90,20 @@ export async function GET(req: NextRequest) {
 
     const groupById = new Map(visibleGroups.map((group) => [group.id, group]));
     const teacherById = new Map((teachers ?? []).map((teacher) => [teacher.id, teacher.full_name]));
+    const teacherNamesByGroup = new Map<string, Set<string>>();
+    for (const group of visibleGroups) {
+      const names = new Set<string>();
+      if (group.teacher_id) {
+        const name = teacherById.get(group.teacher_id);
+        if (name) names.add(name);
+      }
+      for (const assignment of assignments ?? []) {
+        if (assignment.group_id !== group.id) continue;
+        const name = teacherById.get(assignment.teacher_id);
+        if (name) names.add(name);
+      }
+      teacherNamesByGroup.set(group.id, names);
+    }
     const students: SafeStudent[] = rows.map((row) => {
       const group = row.group_id ? groupById.get(row.group_id) : undefined;
       const latest = latestByStudent.get(row.id);
@@ -93,7 +114,7 @@ export async function GET(req: NextRequest) {
         has_access_code: Boolean(accessCodeHash),
         group_name: group?.name ?? null,
         group_level: group?.level ?? null,
-        teacher_name: group?.teacher_id ? teacherById.get(group.teacher_id) ?? null : null,
+        teacher_name: group ? [...(teacherNamesByGroup.get(group.id) ?? [])].join(', ') || null : null,
         latest_level: (latest?.level ?? group?.level ?? null) as SafeStudent['latest_level'],
         latest_page: latest?.page_end ?? null,
         today_attendance: (attendanceByStudent.get(row.id) ?? null) as SafeStudent['today_attendance'],

@@ -7,6 +7,7 @@ import {
 } from '@/lib/mock-store';
 import { friendlyErrorMessage, requireApiAdmin, requireApiUser } from '@/lib/route-auth';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { isTeacherAssignedToGroup, getTeacherGroupIds } from '@/lib/group-access';
 import { isMockMode } from '@/lib/utils';
 
 export async function GET(req: NextRequest) {
@@ -24,7 +25,7 @@ export async function GET(req: NextRequest) {
       if (examinersError) throw examinersError;
       const visibleGroupIds = auth.role === 'admin'
         ? (groups ?? []).map((group) => group.id)
-        : (groups ?? []).filter((group) => group.teacher_id === auth.id).map((group) => group.id);
+        : await getTeacherGroupIds(supabase, auth.id);
       const { data: students, error: studentsError } = visibleGroupIds.length
         ? await supabase.from('students').select('id, full_name, nis, group_id').in('group_id', visibleGroupIds)
         : { data: [], error: null };
@@ -74,14 +75,9 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Santri aktif tidak ditemukan.' }, { status: 404 });
       }
       if (auth.role === 'guru') {
-        const { data: group, error } = await supabase
-          .from('groups')
-          .select('id')
-          .eq('id', student.group_id)
-          .eq('teacher_id', auth.id)
-          .maybeSingle();
-        if (error) throw error;
-        if (!group) return NextResponse.json({ error: 'Tidak memiliki akses ke santri ini.' }, { status: 403 });
+        if (!(await isTeacherAssignedToGroup(supabase, auth.id, student.group_id))) {
+          return NextResponse.json({ error: 'Tidak memiliki akses ke santri ini.' }, { status: 403 });
+        }
       }
       const { data: examiners, error: examinerError } = await supabase
         .from('profiles')

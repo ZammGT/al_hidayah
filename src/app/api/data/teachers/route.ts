@@ -23,11 +23,12 @@ async function assignGroups(
   groupIds: string[]
 ) {
   const uniqueGroupIds = [...new Set(groupIds)];
-  const { data: assignedGroups, error: assignedError } = await supabase
-    .from('groups')
-    .select('id')
-    .eq('teacher_id', profileId);
-  if (assignedError) throw assignedError;
+  const [{ data: assignedLinks, error: linksError }, { data: primaryGroups, error: primaryError }] = await Promise.all([
+    supabase.from('group_teachers').select('group_id').eq('teacher_id', profileId),
+    supabase.from('groups').select('id').eq('teacher_id', profileId),
+  ]);
+  if (linksError) throw linksError;
+  if (primaryError) throw primaryError;
 
   if (uniqueGroupIds.length) {
     const { data: validGroups, error: validateError } = await supabase
@@ -41,23 +42,49 @@ async function assignGroups(
   }
 
   const retainedIds = new Set(uniqueGroupIds);
-  const removedIds = (assignedGroups ?? [])
+  const removedPrimaryIds = (primaryGroups ?? [])
     .map((group) => group.id)
     .filter((groupId) => !retainedIds.has(groupId));
-  if (removedIds.length) {
-    const { error: clearError } = await supabase
-      .from('groups')
-      .update({ teacher_id: null })
-      .in('id', removedIds);
-    if (clearError) throw clearError;
-  }
+
+  const { error: removeLinksError } = await supabase
+    .from('group_teachers')
+    .delete()
+    .eq('teacher_id', profileId);
+  if (removeLinksError) throw removeLinksError;
 
   if (uniqueGroupIds.length) {
     const { error: assignError } = await supabase
+      .from('group_teachers')
+      .insert(uniqueGroupIds.map((groupId) => ({ group_id: groupId, teacher_id: profileId })));
+    if (assignError) throw assignError;
+  }
+
+  if (removedPrimaryIds.length) {
+    const { data: remainingLinks, error } = await supabase
+      .from('group_teachers')
+      .select('group_id, teacher_id')
+      .in('group_id', removedPrimaryIds);
+    if (error) throw error;
+    for (const groupId of removedPrimaryIds) {
+      const nextTeacherId = remainingLinks?.find((link) => link.group_id === groupId)?.teacher_id ?? null;
+      const { error: updateError } = await supabase
+        .from('groups')
+        .update({ teacher_id: nextTeacherId })
+        .eq('id', groupId);
+      if (updateError) throw updateError;
+    }
+  }
+
+  const { data: groupsWithoutPrimary, error: unassignedError } = uniqueGroupIds.length
+    ? await supabase.from('groups').select('id').in('id', uniqueGroupIds).is('teacher_id', null)
+    : { data: [], error: null };
+  if (unassignedError) throw unassignedError;
+  if (groupsWithoutPrimary?.length) {
+    const { error } = await supabase
       .from('groups')
       .update({ teacher_id: profileId })
-      .in('id', uniqueGroupIds);
-    if (assignError) throw assignError;
+      .in('id', groupsWithoutPrimary.map((group) => group.id));
+    if (error) throw error;
   }
 }
 
@@ -67,14 +94,20 @@ export async function GET(req: NextRequest) {
     if (auth instanceof NextResponse) return auth;
     if (!isMockMode()) {
       const supabase = createSupabaseAdminClient();
-      const [{ data: profiles, error: profilesError }, { data: groups, error: groupsError }] = await Promise.all([
+      const [{ data: profiles, error: profilesError }, { data: groups, error: groupsError }, { data: assignments, error: assignmentsError }] = await Promise.all([
         supabase.from('profiles').select('*').eq('role', 'guru').order('full_name'),
         supabase.from('groups').select('id, name, teacher_id'),
+        supabase.from('group_teachers').select('group_id, teacher_id'),
       ]);
       if (profilesError) throw profilesError;
       if (groupsError) throw groupsError;
+      if (assignmentsError) throw assignmentsError;
       const teachers = (profiles ?? []).map((profile) => {
-        const assignedGroups = (groups ?? []).filter((group) => group.teacher_id === profile.id);
+        const assignedIds = new Set([
+          ...(assignments ?? []).filter((assignment) => assignment.teacher_id === profile.id).map((assignment) => assignment.group_id),
+          ...(groups ?? []).filter((group) => group.teacher_id === profile.id).map((group) => group.id),
+        ]);
+        const assignedGroups = (groups ?? []).filter((group) => assignedIds.has(group.id));
         return {
           ...profile,
           group_ids: assignedGroups.map((group) => group.id),
@@ -259,6 +292,7 @@ export async function DELETE(req: NextRequest) {
       }
       const detachProfileReferences = await Promise.all([
         supabase.from('groups').update({ teacher_id: null }).eq('teacher_id', id),
+        supabase.from('group_teachers').delete().eq('teacher_id', id),
         supabase.from('attendances').update({ recorded_by: null }).eq('recorded_by', id),
         supabase.from('daily_progress_logs').update({ recorded_by: null }).eq('recorded_by', id),
         supabase.from('level_promotions').update({ examiner_id: null }).eq('examiner_id', id),
