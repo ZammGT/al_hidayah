@@ -9,14 +9,14 @@ import {
   LoadingSpinner,
   Select,
 } from '@/components/ui/primitives';
-import { DEMO_CURRENT_DATE } from '@/lib/constants';
 import { academicService, attendanceService, studentService } from '@/lib/services';
-import { cn, formatDateID } from '@/lib/utils';
+import { cn, formatDateID, getLocalDateString } from '@/lib/utils';
 import type { AttendanceStatus, Group, SafeStudent } from '@/types/database';
 
 export default function GuruPresensiPage() {
   const [groups, setGroups] = React.useState<Group[]>([]);
   const [groupId, setGroupId] = React.useState('');
+  const [today, setToday] = React.useState('');
   const [students, setStudents] = React.useState<SafeStudent[]>([]);
   const [statuses, setStatuses] = React.useState<Record<string, AttendanceStatus>>({});
   const [loading, setLoading] = React.useState(true);
@@ -25,6 +25,7 @@ export default function GuruPresensiPage() {
   const [error, setError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
+    setToday(getLocalDateString());
     academicService.list().then((res) => {
       setGroups(res.groups);
       if (res.groups[0]) setGroupId(res.groups[0].id);
@@ -32,11 +33,11 @@ export default function GuruPresensiPage() {
   }, []);
 
   const loadGroup = React.useCallback(async () => {
-    if (!groupId) return;
+    if (!groupId || !today) return;
     try {
       const [sRes, aRes] = await Promise.all([
-        studentService.list({ groupId, date: DEMO_CURRENT_DATE }),
-        attendanceService.list(DEMO_CURRENT_DATE, groupId),
+        studentService.list({ groupId, date: today }),
+        attendanceService.list(today, groupId),
       ]);
       setStudents(sRes.students);
       const map: Record<string, AttendanceStatus> = {};
@@ -50,7 +51,7 @@ export default function GuruPresensiPage() {
     } finally {
       setLoading(false);
     }
-  }, [groupId]);
+  }, [groupId, today]);
 
   React.useEffect(() => {
     let active = true;
@@ -67,7 +68,7 @@ export default function GuruPresensiPage() {
     setError(null);
     try {
       await attendanceService.saveBulk(
-        DEMO_CURRENT_DATE,
+        today || getLocalDateString(),
         students.map((s) => ({
           student_id: s.id,
           status: statuses[s.id] || 'hadir',
@@ -94,7 +95,7 @@ export default function GuruPresensiPage() {
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-slate-dark">Presensi Harian</h1>
-          <p className="text-xs text-slate-muted">{formatDateID(DEMO_CURRENT_DATE)}</p>
+          <p className="text-xs text-slate-muted">{formatDateID(today)}</p>
         </div>
         <Button size="sm" variant="outline" onClick={setAllHadir}>
           Semua Hadir

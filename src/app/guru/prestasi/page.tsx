@@ -13,7 +13,6 @@ import {
   Select,
 } from '@/components/ui/primitives';
 import {
-  DEMO_CURRENT_DATE,
   PROGRESS_TRACK_LABEL,
   UMMI_LEVEL_LABEL,
 } from '@/lib/constants';
@@ -23,7 +22,7 @@ import {
   promotionService,
   studentService,
 } from '@/lib/services';
-import { cn, formatDateID } from '@/lib/utils';
+import { cn, formatDateID, getLocalDateString } from '@/lib/utils';
 import type {
   DailyProgressLog,
   Group,
@@ -116,7 +115,7 @@ export default function GuruPrestasiPage() {
     setError(null);
     try {
       await progressService.saveBatch({
-        log_date: DEMO_CURRENT_DATE,
+        log_date: getLocalDateString(),
         track_type: trackType,
         subject_id: effectiveSubjectId,
         verse_range: trackType === 'tahfidz' ? verseRange || undefined : undefined,

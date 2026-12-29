@@ -15,13 +15,13 @@ import {
   Input,
   LoadingSpinner,
 } from '@/components/ui/primitives';
-import { DEMO_CURRENT_DATE, PROGRESS_TRACK_TAG, UMMI_LEVEL_LABEL } from '@/lib/constants';
+import { PROGRESS_TRACK_TAG, UMMI_LEVEL_LABEL } from '@/lib/constants';
 import {
   academicService,
   announcementService,
   studentService,
 } from '@/lib/services';
-import { cn } from '@/lib/utils';
+import { cn, getLocalDateString } from '@/lib/utils';
 import type {
   Announcement,
   Group,
@@ -45,7 +45,7 @@ export default function GuruDashboardPage() {
     try {
       const [aRes, sRes, annRes] = await Promise.all([
         academicService.list(),
-        studentService.list({ date: DEMO_CURRENT_DATE }),
+        studentService.list({ date: getLocalDateString() }),
         announcementService.list(),
       ]);
       setGroups(aRes.groups);

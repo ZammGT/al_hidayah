@@ -12,14 +12,13 @@ import {
   Textarea,
 } from '@/components/ui/primitives';
 import {
-  DEMO_CURRENT_DATE,
   NEXT_LEVEL_MAP,
   PROGRESS_TRACKS,
   UMMI_LEVELS,
   UMMI_LEVEL_LABEL,
 } from '@/lib/constants';
 import { progressService, promotionService } from '@/lib/services';
-import { cn, formatDateID } from '@/lib/utils';
+import { cn, formatDateID, getLocalDateString } from '@/lib/utils';
 import type {
   AttendanceStatus,
   MasterSubject,
@@ -101,6 +100,7 @@ function ModularProgressSheetInner({
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
+  const [today, setToday] = React.useState('');
   const prayerSubjects = React.useMemo(
     () => subjects.filter((s) => s.category === 'daily_prayer' && s.is_active),
     [subjects]
@@ -146,6 +146,10 @@ function ModularProgressSheetInner({
   const [saving, setSaving] = React.useState(false);
   const [promoting, setPromoting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    setToday(getLocalDateString());
+  }, []);
 
   const toggleTrack = (tr: ProgressTrack) => {
     setActiveTracks((prev) =>
@@ -208,7 +212,7 @@ function ModularProgressSheetInner({
 
       await progressService.saveModular({
         student_id: student.id,
-        log_date: DEMO_CURRENT_DATE,
+        log_date: today || getLocalDateString(),
         attendance,
         note,
         tracks,
@@ -253,7 +257,7 @@ function ModularProgressSheetInner({
       open={Boolean(student)}
       onClose={onClose}
       title={`Input Setoran • ${student.full_name}`}
-      subtitle={`Tanggal: ${formatDateID(DEMO_CURRENT_DATE)} • ${student.group_name || ''}`}
+      subtitle={`Tanggal: ${formatDateID(today)} • ${student.group_name || ''}`}
     >
       <form onSubmit={handleSave} className="space-y-4">
         {/* Presensi Cepat */}
