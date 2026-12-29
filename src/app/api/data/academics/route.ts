@@ -13,7 +13,7 @@ import {
 } from '@/lib/mock-store';
 import { friendlyErrorMessage, requireApiAdmin, requireApiUser } from '@/lib/route-auth';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
-import { getTeacherGroupIds } from '@/lib/group-access';
+import { getTeacherGroupIds, isMissingGroupTeachersTable } from '@/lib/group-access';
 import { isMockMode } from '@/lib/utils';
 
 export async function GET(req: NextRequest) {
@@ -52,11 +52,11 @@ export async function GET(req: NextRequest) {
         : Promise.resolve({ data: [], error: null }),
     ]);
     if (studentsError) throw studentsError;
-    if (assignmentsError) throw assignmentsError;
+    if (assignmentsError && !isMissingGroupTeachersTable(assignmentsError)) throw assignmentsError;
 
     const teacherIds = [...new Set([
       ...groupsForUser.map((group) => group.teacher_id).filter(Boolean),
-      ...(assignments ?? []).map((assignment) => assignment.teacher_id),
+      ...(!assignmentsError ? (assignments ?? []).map((assignment) => assignment.teacher_id) : []),
     ])];
     const teachersResult = teacherIds.length
       ? await supabase.from('profiles').select('id, full_name').in('id', teacherIds)
@@ -71,7 +71,7 @@ export async function GET(req: NextRequest) {
         const name = teacherNames.get(group.teacher_id);
         if (name) names.add(name);
       }
-      for (const assignment of assignments ?? []) {
+      for (const assignment of assignmentsError ? [] : assignments ?? []) {
         if (assignment.group_id !== group.id) continue;
         const name = teacherNames.get(assignment.teacher_id);
         if (name) names.add(name);

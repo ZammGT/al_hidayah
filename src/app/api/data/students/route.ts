@@ -3,7 +3,7 @@ import { generateUniqueAccessCode } from '@/lib/access-code';
 import { mockCreateStudent, mockListGroups, mockListStudents, mockUpdateStudent, mockDeleteStudent } from '@/lib/mock-store';
 import { friendlyErrorMessage, requireApiAdmin, requireApiUser } from '@/lib/route-auth';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
-import { getTeacherGroupIds } from '@/lib/group-access';
+import { getTeacherGroupIds, isMissingGroupTeachersTable } from '@/lib/group-access';
 import { isMockMode } from '@/lib/utils';
 import type { ProgressTrack, SafeStudent } from '@/types/database';
 
@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
       supabase.from('group_teachers').select('group_id, teacher_id'),
     ]);
     if (groupsError) throw groupsError;
-    if (assignmentsError) throw assignmentsError;
+    if (assignmentsError && !isMissingGroupTeachersTable(assignmentsError)) throw assignmentsError;
 
     const accessibleGroupIds = auth.role === 'admin'
       ? new Set(groups.map((group) => group.id))
@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
     const allowedGroupIds = new Set(visibleGroups.map((group) => group.id));
     const teacherIds = [...new Set([
       ...visibleGroups.map((group) => group.teacher_id).filter(Boolean),
-      ...(assignments ?? []).filter((assignment) => accessibleGroupIds.has(assignment.group_id)).map((assignment) => assignment.teacher_id),
+      ...(!assignmentsError ? (assignments ?? []).filter((assignment) => accessibleGroupIds.has(assignment.group_id)).map((assignment) => assignment.teacher_id) : []),
     ])];
     const { data: teachers, error: teachersError } = teacherIds.length
       ? await supabase.from('profiles').select('id, full_name').in('id', teacherIds)
@@ -97,7 +97,7 @@ export async function GET(req: NextRequest) {
         const name = teacherById.get(group.teacher_id);
         if (name) names.add(name);
       }
-      for (const assignment of assignments ?? []) {
+      for (const assignment of assignmentsError ? [] : assignments ?? []) {
         if (assignment.group_id !== group.id) continue;
         const name = teacherById.get(assignment.teacher_id);
         if (name) names.add(name);

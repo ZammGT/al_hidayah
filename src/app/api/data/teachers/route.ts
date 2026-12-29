@@ -9,6 +9,7 @@ import {
 } from '@/lib/mock-store';
 import { friendlyErrorMessage, requireApiAdmin } from '@/lib/route-auth';
 import { createSupabaseAdminClient, toSyntheticEmail } from '@/lib/supabase/admin';
+import { isMissingGroupTeachersTable } from '@/lib/group-access';
 import { isMockMode } from '@/lib/utils';
 import { normalizeUsername } from '@/lib/utils';
 import { USERNAME_REGEX } from '@/lib/constants';
@@ -27,6 +28,9 @@ async function assignGroups(
     supabase.from('group_teachers').select('group_id').eq('teacher_id', profileId),
     supabase.from('groups').select('id').eq('teacher_id', profileId),
   ]);
+  if (isMissingGroupTeachersTable(linksError)) {
+    throw new Error('Penugasan beberapa guru belum aktif. Jalankan migrasi supabase/migrations/002_group_teachers.sql terlebih dahulu.');
+  }
   if (linksError) throw linksError;
   if (primaryError) throw primaryError;
 
@@ -101,10 +105,10 @@ export async function GET(req: NextRequest) {
       ]);
       if (profilesError) throw profilesError;
       if (groupsError) throw groupsError;
-      if (assignmentsError) throw assignmentsError;
+      if (assignmentsError && !isMissingGroupTeachersTable(assignmentsError)) throw assignmentsError;
       const teachers = (profiles ?? []).map((profile) => {
         const assignedIds = new Set([
-          ...(assignments ?? []).filter((assignment) => assignment.teacher_id === profile.id).map((assignment) => assignment.group_id),
+          ...(!assignmentsError ? (assignments ?? []).filter((assignment) => assignment.teacher_id === profile.id).map((assignment) => assignment.group_id) : []),
           ...(groups ?? []).filter((group) => group.teacher_id === profile.id).map((group) => group.id),
         ]);
         const assignedGroups = (groups ?? []).filter((group) => assignedIds.has(group.id));
@@ -292,7 +296,6 @@ export async function DELETE(req: NextRequest) {
       }
       const detachProfileReferences = await Promise.all([
         supabase.from('groups').update({ teacher_id: null }).eq('teacher_id', id),
-        supabase.from('group_teachers').delete().eq('teacher_id', id),
         supabase.from('attendances').update({ recorded_by: null }).eq('recorded_by', id),
         supabase.from('daily_progress_logs').update({ recorded_by: null }).eq('recorded_by', id),
         supabase.from('level_promotions').update({ examiner_id: null }).eq('examiner_id', id),
@@ -305,6 +308,8 @@ export async function DELETE(req: NextRequest) {
       ]);
       const detachError = detachProfileReferences.find(({ error }) => error)?.error;
       if (detachError) throw detachError;
+      const { error: assignmentDeleteError } = await supabase.from('group_teachers').delete().eq('teacher_id', id);
+      if (assignmentDeleteError && !isMissingGroupTeachersTable(assignmentDeleteError)) throw assignmentDeleteError;
       const { error: deleteUserError } = await supabase.auth.admin.deleteUser(id);
       if (deleteUserError) throw deleteUserError;
       return NextResponse.json({ ok: true });
