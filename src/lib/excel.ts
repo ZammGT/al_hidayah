@@ -168,7 +168,8 @@ export function downloadScoreTemplate(
 
 export async function parseScoreExcel(
   file: File,
-  subjectNames: string[]
+  subjectNames: string[],
+  validNis?: Set<string>
 ): Promise<ImportedScoreRow[]> {
   const buffer = await file.arrayBuffer();
   const wb = XLSX.read(buffer, { type: 'array' });
@@ -177,22 +178,37 @@ export async function parseScoreExcel(
 
   return rawRows.map((row) => {
     const errors: string[] = [];
-    const nis = String(row['NIS'] ?? row['nis'] ?? '').trim();
-    const student_name = String(row['Nama Santri'] ?? row['full_name'] ?? '').trim();
+    const normalizedRow = new Map(
+      Object.entries(row).map(([key, value]) => [key.trim().replace(/\s+/g, ' ').toLocaleLowerCase('id-ID'), value])
+    );
+    const getValue = (...keys: string[]) => {
+      for (const key of keys) {
+        const value = normalizedRow.get(key.trim().replace(/\s+/g, ' ').toLocaleLowerCase('id-ID'));
+        if (value !== undefined && value !== null && String(value).trim() !== '') return value;
+      }
+      return '';
+    };
+    const nis = String(getValue('NIS', 'NIS Santri', 'nis')).trim();
+    const student_name = String(getValue('Nama Santri', 'Nama', 'full_name')).trim();
     const scores: Record<string, number | string> = {};
     if (!nis) errors.push('NIS wajib diisi');
+    else if (validNis && !validNis.has(nis)) errors.push('NIS tidak ditemukan di kelompok ini');
     subjectNames.forEach((name) => {
-      const raw = row[name];
-      if (raw !== undefined && raw !== '') {
-        const num = Number(raw);
-        if (!Number.isNaN(num)) {
-          if (num < 0 || num > 100) errors.push(`${name}: harus 0–100`);
-          scores[name] = num;
-        } else {
-          scores[name] = String(raw).trim();
-        }
+      const raw = getValue(name);
+      if (raw === '') return;
+      const numericText = typeof raw === 'string' ? raw.trim().replace(',', '.') : raw;
+      const num = Number(numericText);
+      if (!Number.isFinite(num)) {
+        errors.push(`${name}: nilai harus berupa angka`);
+      } else if (num < 0 || num > 100) {
+        errors.push(`${name}: harus 0–100`);
+      } else {
+        scores[name] = num;
       }
     });
+    if (Object.keys(scores).length === 0 && errors.length === 0) {
+      errors.push('Tidak ada nilai angka yang terisi');
+    }
     return { nis, student_name, scores, errors };
   });
 }

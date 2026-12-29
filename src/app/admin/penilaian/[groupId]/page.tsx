@@ -26,13 +26,14 @@ import { UMMI_LEVEL_LABEL } from '@/lib/constants';
 import { downloadScoreTemplate, parseScoreExcel, type ImportedScoreRow } from '@/lib/excel';
 import { academicService, reportService } from '@/lib/services';
 import { numericPredicate } from '@/lib/utils';
-import type { Group, ReportCardDetail, ReportCardItem } from '@/types/database';
+import type { Group, MasterSubject, ReportCardDetail, ReportCardItem } from '@/types/database';
 
 export default function AdminPenilaianGroupPage() {
   const params = useParams<{ groupId: string }>();
   const groupId = params.groupId;
 
   const [group, setGroup] = React.useState<Group | null>(null);
+  const [masterSubjects, setMasterSubjects] = React.useState<MasterSubject[]>([]);
   const [reports, setReports] = React.useState<ReportCardDetail[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -55,6 +56,7 @@ export default function AdminPenilaianGroupPage() {
         reportService.list(groupId),
       ]);
       setGroup(aRes.groups.find((g) => g.id === groupId) || null);
+      setMasterSubjects(aRes.subjects);
       setReports(rRes.reports);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat nilai kelompok.');
@@ -74,7 +76,15 @@ export default function AdminPenilaianGroupPage() {
   }, [loadData]);
 
   const numericSubjectNames = React.useMemo(() => {
-    const names = new Set<string>();
+    const names = new Set(
+      masterSubjects
+        .filter((subject) =>
+          subject.is_active &&
+          subject.scoring_type === 'numeric' &&
+          (!subject.applicable_levels?.length || !group || subject.applicable_levels.includes(group.level))
+        )
+        .map((subject) => subject.name)
+    );
     reports.forEach((r) =>
       r.items
         .filter((i) => i.scoring_type_snapshot === 'numeric')
@@ -84,7 +94,7 @@ export default function AdminPenilaianGroupPage() {
       ['Kelancaran Membaca', 'Makharijul Huruf', 'QS. Al-Ikhlas', 'Doa Sebelum Tidur', 'Ilmu Tajwid', 'Fiqih Ibadah'].forEach((n) => names.add(n));
     }
     return Array.from(names);
-  }, [reports]);
+  }, [reports, masterSubjects, group]);
 
   const openEditor = async (studentId: string) => {
     try {
@@ -150,7 +160,11 @@ export default function AdminPenilaianGroupPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const parsed = await parseScoreExcel(file, numericSubjectNames);
+      const parsed = await parseScoreExcel(
+        file,
+        numericSubjectNames,
+        new Set(reports.map((report) => report.student_nis))
+      );
       setImportRows(parsed);
       setImportOpen(true);
     } catch {
@@ -162,39 +176,54 @@ export default function AdminPenilaianGroupPage() {
 
   const handleConfirmImportScores = async () => {
     let updated = 0;
-    for (const row of importRows.filter((r) => r.errors.length === 0)) {
-      const target = reports.find((rep) => rep.student_nis === row.nis);
-      if (!target) continue;
-      const detail = await reportService.getByStudent(target.student_id);
-      const nextItems = detail.report.items.map((it) => {
-        const val = row.scores[it.subject_name_snapshot];
-        if (val !== undefined && it.scoring_type_snapshot === 'numeric') {
-          const num = Number(val);
-          return {
-            ...it,
-            score_numeric: num,
-            score_predicate: numericPredicate(num),
-          };
+    const failedRows: string[] = [];
+    setSaving(true);
+    setError(null);
+    try {
+      for (const row of importRows.filter((item) => item.errors.length === 0)) {
+        const target = reports.find((report) => report.student_nis === row.nis);
+        if (!target) {
+          failedRows.push(`${row.nis}: santri tidak ditemukan`);
+          continue;
         }
-        return it;
-      });
-      await reportService.save({
-        student_id: detail.report.student_id,
-        period_id: detail.report.period_id,
-        start_level: detail.report.start_level,
-        start_page: detail.report.start_page,
-        end_level: detail.report.end_level,
-        end_page: detail.report.end_page,
-        last_promotion_date: detail.report.last_promotion_date,
-        teacher_note: detail.report.teacher_note,
-        status: detail.report.status,
-        items: nextItems,
-      });
-      updated += 1;
+        try {
+          const detail = await reportService.getByStudent(target.student_id);
+          const nextItems = detail.report.items.map((item) => {
+            const value = row.scores[item.subject_name_snapshot];
+            if (value !== undefined && item.scoring_type_snapshot === 'numeric') {
+              const score = Number(value);
+              return {
+                ...item,
+                score_numeric: score,
+                score_predicate: numericPredicate(score),
+              };
+            }
+            return item;
+          });
+          await reportService.save({
+            student_id: detail.report.student_id,
+            period_id: detail.report.period_id,
+            start_level: detail.report.start_level,
+            start_page: detail.report.start_page,
+            end_level: detail.report.end_level,
+            end_page: detail.report.end_page,
+            last_promotion_date: detail.report.last_promotion_date,
+            teacher_note: detail.report.teacher_note,
+            status: detail.report.status,
+            items: nextItems,
+          });
+          updated += 1;
+        } catch (err) {
+          failedRows.push(`${row.nis}: ${err instanceof Error ? err.message : 'gagal menyimpan'}`);
+        }
+      }
+      setImportOpen(false);
+      setNotice(`${updated} santri berhasil diimpor${failedRows.length ? `, ${failedRows.length} gagal` : ''}.`);
+      if (failedRows.length) setError(failedRows.slice(0, 3).join(' • '));
+      await loadData();
+    } finally {
+      setSaving(false);
     }
-    setImportOpen(false);
-    setNotice(`Nilai untuk ${updated} santri berhasil diimpor dari Excel.`);
-    await loadData();
   };
 
   const ranked = React.useMemo(() => {
@@ -490,7 +519,13 @@ export default function AdminPenilaianGroupPage() {
             <Button variant="outline" onClick={() => setImportOpen(false)}>
               Batal
             </Button>
-            <Button onClick={handleConfirmImportScores}>Terapkan Nilai Valid</Button>
+            <Button
+              loading={saving}
+              disabled={!importRows.some((row) => row.errors.length === 0)}
+              onClick={handleConfirmImportScores}
+            >
+              Terapkan Nilai Valid
+            </Button>
           </div>
         </div>
       </Modal>
